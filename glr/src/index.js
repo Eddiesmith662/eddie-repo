@@ -47,7 +47,7 @@ import { systemPrompt, cleanTurns, askClaude, HELP_PER_DAY } from "./help.js";
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, placeEvent, moveSeason,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -58,6 +58,7 @@ import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, i
 import { KINDS, AMOUNT, CHANGES_ORDER, decisionText } from "./stewards.js";
 import { resultsPost, standingsPost, teamStandingsPost, penaltyPost, fixPost, decisionPost, penaltyReportPost, enqueue, processQueue, queueFor, retryQueued, discardQueued, isRecent } from "./discord.js";
 import { computeStandings, cleanRules, DEFAULT_RULES, GLR_PLAYOFFS, GLR_TABLE } from "./standings.js";
+import { pointsHealth } from "./pointscheck.js";
 import { computeStats, leaders, COLUMNS } from "./stats.js";
 import { THEMES, themeOf } from "./themes.js";
 import { ASSETS } from "./assets.js";
@@ -677,13 +678,20 @@ function driverPage(d, user, { aliases = [], all = [], msg = "", discord = null 
 }
 
 // a series' directors' home: what needs doing, and where everything they can change is
-function directorPage(sr, seasons, user, { provisional = [], protests = [], queue = [], changes = [], missed = [], signup = null } = {}) {
+function directorPage(sr, seasons, user, { provisional = [], protests = [], queue = [], changes = [], missed = [], signup = null, points = null, msg = "" } = {}) {
   const S = `${BASE}/${esc(sr.slug)}`;
   let body = seriesTabs(sr, "director", seasons, null, user);
-  body += `<p class="tag">Only this series' Series Directors and Admins see this tab.</p><h2>Needs attention</h2>`;
+  body += `<p class="tag">Only this series' Series Directors and Admins see this tab.</p>${msg ? `<p class="ok">${esc(msg)}</p>` : ""}<h2>Needs attention</h2>`;
   const todo = [];
   if (missed.length) todo.push(`<li><b>${missed.length} scheduled race${missed.length === 1 ? " has" : "s have"} no results</b> on the site yet. Upload the iRacing results file (or, if the race didn't run, remove it from the <a href="${S}/schedule">schedule</a>):<ul>${missed.map(r =>
     `<li>${day(r.starts_at)} · ${esc(r.track)}</li>`).join("")}</ul></li>`);
+  // the points check (pointscheck.js): races scoring nothing, a season that will hit that, and a table that has
+  // drifted from iRacing's own points
+  if (points && points.unscored.length) todo.push(`<li><b>${points.unscored.length} race${points.unscored.length === 1 ? " is" : "s are"} scoring 0 points for everyone.</b> ${esc(points.season.name)} takes its points from iRacing's results files, and ${points.unscored.length === 1 ? "this race has" : "these races have"} none in ${points.unscored.length === 1 ? "it" : "them"}. Upload the iRacing results file, or <a href="${S}/rules?season=${points.season.id}">switch to our own points table</a> (it scores every race, past ones too):<ul>${points.unscored.map(e =>
+    `<li><a href="${BASE}/results/${e.subsession_id}">${day(e.start_time)} · ${esc(e.track)}</a> <span class="tag">${String(e.source || "").startsWith("iracing") ? "iRacing's file has no points in it" : `from ${e.source === "overlay" ? "the overlay" : esc(e.source || "the overlay")}: no iRacing file yet`}</span></li>`).join("")}</ul></li>`);
+  if (points && points.drift.length) todo.push(`<li><b>This series' points table and iRacing's points don't agree</b> in ${points.drift.length} race${points.drift.length === 1 ? "" : "s"}. The standings use the table. If iRacing is right, change the <a href="${S}/rules?season=${points.season.id}">rules</a>; if the table is right, leave it:<ul>${points.drift.map(d =>
+    `<li><a href="${BASE}/results/${d.event.subsession_id}">${day(d.event.start_time)} · ${esc(d.event.track)}</a>: ${d.n} of ${d.of} results differ. <span class="tag" style="white-space:normal">${d.examples.map(esc).join("; ")}${d.n > d.examples.length ? "; …" : ""}</span>
+      <form method="post" action="${S}/director" style="display:inline"><input type="hidden" name="action" value="drift_ok"><input type="hidden" name="sub" value="${d.event.subsession_id}"><input type="hidden" name="n" value="${d.n}"><button class="link">Leave as it is</button></form></li>`).join("")}</ul>${points.drift.length > 1 ? `<form method="post" action="${S}/director"><input type="hidden" name="action" value="drift_ok_all"><button class="link">Leave all ${points.drift.length} as they are</button></form>` : ""}</li>`);
   if (signup && signup.waiting) todo.push(`<li><b>${signup.waiting} signup${signup.waiting === 1 ? " is" : "s are"} waiting</b> for ${esc(signup.round.name)}. <a href="${S}/signups">Approve or decline</a>.</li>`);
   if (signup && signup.flags) todo.push(`<li><b>Car numbers in the last race</b> (${day(signup.flags.event.start_time)} · ${esc(signup.flags.event.track)}) don't match the signups. <a href="${S}/signups#flags">See who</a>.</li>`);
   if (provisional.length) todo.push(`<li><b>${provisional.length} race${provisional.length === 1 ? "" : "s"} still provisional</b> (from a broadcast overlay). Upload the iRacing results file, or open the race, check it and press Mark results official:<ul>${provisional.map(e =>
@@ -693,6 +701,8 @@ function directorPage(sr, seasons, user, { provisional = [], protests = [], queu
   const stuck = queue.filter(q => q.attempts > 0 || q.next_try > 8e15);
   if (stuck.length) todo.push(`<li><b>${stuck.length} Discord post${stuck.length === 1 ? "" : "s"} didn't go out.</b> <a href="${S}/edit#discord">See Waiting to post</a> to try again or discard.</li>`);
   body += todo.length ? `<ul class="todo">${todo.join("")}</ul>` : `<p class="hint">Nothing waiting: every scheduled race has results, every race is official, no open protests, and every Discord post went out.</p>`;
+  // a standing note, not a job: a season on iRacing's points works, but only once each race's file is uploaded
+  if (points && points.iracing && !points.unscored.length) body += `<p class="tag" style="white-space:normal"><b>${esc(points.season.name)} takes its points from iRacing's results files.</b> A race sent by the overlay or race control scores 0 for everyone until its iRacing file is uploaded. With <a href="${S}/rules?season=${points.season.id}">our own points table</a>, every race is scored as soon as its results arrive.</p>`;
   const L = [
     [`${BASE}/upload`, "Upload results", "the iRacing results file after each race (it makes the race official)"],
     [`${S}/schedule`, "Schedule", "add, change or remove races"],
@@ -1124,7 +1134,7 @@ function rulesForm(rules, events) {
   const rounds = [...po.rounds]; while (rounds.length < 5) rounds.push({ name: "", races: "", drivers: "", reset: "", bonuses: false, winAdvances: true, missMustWin: true, finale: false });
   return `<form method="post" id="rf">
   <fieldset><legend>Points</legend>
-    <label class="chk"><input type="radio" name="source" value="iracing"${p.source === "iracing" ? " checked" : ""}> iRacing's league points (as set in the iRacing league)</label>
+    <label class="chk"><input type="radio" name="source" value="iracing"${p.source === "iracing" ? " checked" : ""}> iRacing's league points (as set in the iRacing league). Points only arrive with the uploaded iRacing results file: a race sent by the overlay or race control scores 0 for everyone until then.</label>
     <label class="chk"><input type="radio" name="source" value="table"${p.source === "table" ? " checked" : ""}> Our own points table</label>
     <label class="chk"><input type="radio" name="source" value="field"${p.source === "field" ? " checked" : ""}> By the size of the field: one point per car that completed a lap for 1st, one less for each place after, down to 1 for the last of them; a car with 0 laps scores nothing (the Warrior way)</label>
     <label for="tbl">Points for 1st, 2nd, 3rd… (commas)</label><input type="text" id="tbl" name="table" value="${esc((p.table.length ? p.table : GLR_TABLE).join(", "))}" style="max-width:100%">${p.table.length ? "" : `
@@ -2372,6 +2382,9 @@ const site = {
           v = { id: f.get("id"), shortName: f.get("short_name"), slug: f.get("slug"), name: f.get("name"), past: !!f.get("past") };
           try {
             const r = await addSeries(db, v);
+            // a new series scores from our own points table from its first race (the GLR table; change it on the Rules
+            // tab), so a race sent by the overlay is never worth 0. Bonuses and playoffs are left for the Rules tab.
+            if (!r.past) await saveRules(db, -r.id, { ...DEFAULT_RULES, points: { ...DEFAULT_RULES.points, source: "table", table: GLR_TABLE } }, `discord:${user.id}:${user.name}`);
             await logChange(db, { by: `discord:${user.id}:${user.name}`, seriesId: r.id, kind: "series", summary: r.past ? `Past series added: ${r.shortName} (/${r.slug}), no league ID` : `Series added: ${r.shortName} (/${r.slug}), iRacing league ${r.id}` });
             return Response.redirect(`${url.origin}${BASE}/${r.slug}/edit`, 303);
           } catch (e) { err = e.message; }
@@ -2543,7 +2556,26 @@ const site = {
         if (!sr) return notFound("No such series.", user);
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${encodeURIComponent(path)}`, 302);
         if (!canEdit(user, sr)) return notFound("This page is for the series' Series Directors.", user);
-        return directorPage(sr, await seasonsOf(db, sr.id), user, {
+        const seasonList = await seasonsOf(db, sr.id), nowSeason = seasonList.find(se => !se.upcoming) || null;
+        let msg = "";
+        if (request.method === "POST") {
+          const f = await request.formData(), sub = Number(f.get("sub")), n = Number(f.get("n"));
+          if (f.get("action") === "drift_ok" && sub && n > 0 && nowSeason && (await seasonEvents(db, nowSeason.id)).some(e => e.subsession_id === sub)) {
+            await setSetting(db, `drift_ok_${sub}`, n);
+            await logChange(db, { by: `discord:${user.id}:${user.name}`, seriesId: sr.id, sub, kind: "rules", summary: `Points check: ${n} result${n === 1 ? "" : "s"} that differ from iRacing's points left as they are` });
+            msg = "Left as it is. It comes back only if the number of differences changes.";
+          }
+          if (f.get("action") === "drift_ok_all" && nowSeason) {
+            const st = await seasonStandings(db, sr, nowSeason), all = pointsHealth(st.rules, st.events, st, await pointsExtras(db, nowSeason.id)).drift;
+            for (const d of all) await setSetting(db, `drift_ok_${d.event.subsession_id}`, d.n);
+            if (all.length) await logChange(db, { by: `discord:${user.id}:${user.name}`, seriesId: sr.id, kind: "rules", summary: `Points check: differences from iRacing's points in ${all.length} race${all.length === 1 ? "" : "s"} left as they are` });
+            msg = "Left as they are. A race comes back only if the number of differences in it changes.";
+          }
+        }
+        // the points check never stops the tab from opening
+        const points = nowSeason ? await (async () => { const st = await seasonStandings(db, sr, nowSeason);
+          return { season: nowSeason, ...pointsHealth(st.rules, st.events, st, await pointsExtras(db, nowSeason.id)) }; })().catch(e => { console.log(`points check failed for ${sr.slug}: ${e && e.message}`); return null; }) : null;
+        return directorPage(sr, seasonList, user, { points, msg,
           provisional: (await listEvents(db, { series: sr.id })).filter(e => e.status !== "official"),
           protests: await listProtests(db, { seriesIds: [sr.id], open: true }),
           queue: await queueFor(db, sr.id),

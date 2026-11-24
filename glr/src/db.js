@@ -410,11 +410,28 @@ export async function saveRules(db, seasonId, rules, by) {
 // a season's races with their race results, oldest first
 export async function seasonEvents(db, seasonId) {
   await ensureSchema(db);
-  const evs = (await db.prepare(`SELECT subsession_id, start_time, track FROM events WHERE season_id = ? ORDER BY start_time`).bind(seasonId).all()).results;
+  const evs = (await db.prepare(`SELECT subsession_id, start_time, track, source, status FROM events WHERE season_id = ? ORDER BY start_time`).bind(seasonId).all()).results;
   const rows = (await db.prepare(`SELECT r.* FROM results r JOIN events e ON e.subsession_id = r.subsession_id
       WHERE e.season_id = ? AND r.session = 'race'`).bind(seasonId).all()).results;
   for (const e of evs) e.results = rows.filter(r => r.subsession_id === e.subsession_id);
   return withDecisions(db, evs);
+}
+
+// What the points check on the Director tab needs besides the races (pointscheck.js): iRacing's qualifying points
+// (its pole point is given in the qualifying session), the races where the stewards changed the finishing order, and
+// the differences a Series Director has already looked at.
+export async function pointsExtras(db, seasonId) {
+  await ensureSchema(db);
+  const qual = new Map(), ok = new Map();
+  for (const r of (await db.prepare(`SELECT r.subsession_id, r.cust_id, r.league_points FROM results r JOIN events e ON e.subsession_id = r.subsession_id
+      WHERE e.season_id = ? AND r.session = 'qualify' AND r.league_points > 0`).bind(seasonId).all()).results) {
+    if (!qual.has(r.subsession_id)) qual.set(r.subsession_id, new Map());
+    qual.get(r.subsession_id).set(r.cust_id, r.league_points);
+  }
+  const judged = new Set((await db.prepare(`SELECT DISTINCT d.subsession_id FROM decisions d JOIN events e ON e.subsession_id = d.subsession_id
+      WHERE e.season_id = ? AND d.kind IN ('positions', 'time', 'dq') AND d.status = 'active'`).bind(seasonId).all()).results.map(r => r.subsession_id));
+  for (const r of (await db.prepare(`SELECT key, value FROM site_settings WHERE key LIKE 'drift_ok_%'`).all()).results) ok.set(Number(r.key.slice(9)), Number(r.value));
+  return { qual, judged, ok };
 }
 
 // the stewards' position penalties and disqualifications, applied to races read for pages, standings and stats
