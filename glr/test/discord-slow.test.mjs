@@ -3,10 +3,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeSite, week, text, ADMIN_ROLE } from "./helpers.mjs";
-import { discordTiming } from "../src/auth.js";
+import { discordTiming, renewWait } from "../src/auth.js";
 
 const ADMIN = { id: "1", roles: [ADMIN_ROLE], nick: "Test Admin" };
 discordTiming.ms = 200;
+renewWait.ms = 20;
 
 // Discord answers nothing until the site gives up (mode "slow"), or answers with a status (e.g. 503, 429, 400)
 function trouble(s, mode, only = /discord\.com/) {
@@ -65,6 +66,46 @@ test("Discord turning the refresh down (the person disconnected the app) still s
   s.DB.raw.prepare("UPDATE sessions SET token_expires = 0").run();
   const undo = trouble(s, 400, /oauth2\/token/);
   assert.equal(await signedInAs(s), undefined);
+  assert.equal(s.DB.raw.prepare("SELECT COUNT(*) AS n FROM sessions").get().n, 0);
+  undo();
+});
+
+// Nov 30 2026: the overlay's start-up check and its announcer request arrived in the same second with an expired
+// Discord token. Both tried to renew it; Discord allows one renewal per refresh token, refused the second, and the
+// site signed the PC out.
+test("two requests renewing the same sign-in at once: the one Discord refuses carries on with the other's new token", async () => {
+  const s = await signedIn();
+  s.DB.raw.prepare("UPDATE sessions SET token_expires = 0, refresh_token = 'old'").run();
+  const inner = globalThis.fetch;
+  let renewals = 0, roleChecks = [];
+  globalThis.fetch = async (u, init = {}) => {
+    if (/oauth2\/token/.test(String(u))) {
+      renewals++;
+      assert.match(String(init.body), /refresh_token=old/);
+      if (renewals === 1) { await new Promise(r => setTimeout(r, 30)); return new Response('{"access_token":"new-access","refresh_token":"new","expires_in":9999}'); }
+      return new Response('{"error":"invalid_grant"}', { status: 400 });          // the second: this refresh token is used up
+    }
+    if (/\/member/.test(String(u))) roleChecks.push(init.headers.authorization);
+    return inner(u, init);
+  };
+  const [a, b] = await Promise.all([s.page("/accounts"), s.page("/accounts")]);
+  globalThis.fetch = inner;
+  assert.equal(renewals, 2);
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  assert.match(text(a.html), /Test Admin/); assert.match(text(b.html), /Test Admin/);
+  const row = s.DB.raw.prepare("SELECT refresh_token, access_token FROM sessions").all();
+  assert.deepEqual(row.map(r => [r.refresh_token, r.access_token]), [["new", "new-access"]]);          // still signed in, on the new token
+  assert.ok(roleChecks.includes("Bearer new-access"));
+  assert.ok(await signedInAs(s));
+});
+
+test("a refused renewal with nobody else renewing still signs out, after a short wait", async () => {
+  const s = await signedIn();
+  s.DB.raw.prepare("UPDATE sessions SET token_expires = 0").run();
+  const undo = trouble(s, 401, /oauth2\/token/);
+  const t = Date.now();
+  assert.equal(await signedInAs(s), undefined);
+  assert.ok(Date.now() - t >= 50, "it looked again before giving up");
   assert.equal(s.DB.raw.prepare("SELECT COUNT(*) AS n FROM sessions").get().n, 0);
   undo();
 });

@@ -176,6 +176,19 @@ export const overlayUser = (request, env, fresh = false) => programUser(request,
 export const BLOCK_MSG = "Your overlay access was turned off by a GLR HUB Admin. Ask an Admin to turn it back on.";
 const permsFor = u => u.overlayBlock ? [] : u.producer ? ["overlay", "upload"] : [];
 
+// A renewal Discord refused: has another request with the same sign-in renewed it meanwhile? -> the session as it is
+// now, when its refresh token is no longer the one we sent; null when it's unchanged after a short wait (or gone).
+export const renewWait = { tries: 4, ms: 400 };     // tests shorten it
+async function renewedElsewhere(env, tokenHash, sentRefresh) {
+  for (let i = 0; i < renewWait.tries; i++) {
+    if (i) await new Promise(r => setTimeout(r, renewWait.ms));
+    const cur = await env.DB.prepare(`SELECT access_token, refresh_token FROM sessions WHERE token_hash = ?`).bind(tokenHash).first();
+    if (!cur) return null;
+    if (cur.refresh_token && cur.refresh_token !== sentRefresh && cur.access_token) return cur;
+  }
+  return null;
+}
+
 async function userFor(request, env, token, kind, fresh = false) {
   await schema(env.DB);
   const h = await sha256(token), now = Date.now();
@@ -188,12 +201,28 @@ async function userFor(request, env, token, kind, fresh = false) {
     let access = s.access_token;
     try {
       if (s.token_expires < now + 60000 && s.refresh_token) {
-        const t = await discordToken(env, new URL(request.url), { grant_type: "refresh_token", refresh_token: s.refresh_token });
-        access = t.access_token;
-        // Discord replaces the refresh token each time: give the new one to every session sharing it (the browser and
-        // any race control PCs of the same person), or the others would be signed out on their next check
-        await env.DB.prepare(`UPDATE sessions SET access_token = ?, refresh_token = ?, token_expires = ? WHERE discord_id = ? AND refresh_token = ?`)
-          .bind(t.access_token, t.refresh_token || s.refresh_token, now + (t.expires_in || 0) * 1000, s.discord_id, s.refresh_token).run();
+        let t = null;
+        try {
+          t = await discordToken(env, new URL(request.url), { grant_type: "refresh_token", refresh_token: s.refresh_token });
+        } catch (e) {
+          if (e.transient) throw e;
+          // Refused. Discord allows one renewal per refresh token, so when two requests with the same sign-in arrive
+          // together (the overlay's start-up check and its announcer request, Nov 30 2026: 200 and 401 in the same
+          // second, and the PC was signed out; a browser tab and the overlay share the token too), the second is
+          // refused although nothing is wrong. If the session's refresh token has changed, the other request renewed
+          // it: use its new token and carry on. The other request may not have saved it yet, so look a few times.
+          const renewed = await renewedElsewhere(env, h, s.refresh_token);
+          if (!renewed) throw e;
+          console.log("discord: sign-in refresh refused, but another request had just renewed it; carrying on");
+          access = renewed.access_token;
+        }
+        if (t) {
+          access = t.access_token;
+          // Discord replaces the refresh token each time: give the new one to every session sharing it (the browser and
+          // any race control PCs of the same person), or the others would be signed out on their next check
+          await env.DB.prepare(`UPDATE sessions SET access_token = ?, refresh_token = ?, token_expires = ? WHERE discord_id = ? AND refresh_token = ?`)
+            .bind(t.access_token, t.refresh_token || s.refresh_token, now + (t.expires_in || 0) * 1000, s.discord_id, s.refresh_token).run();
+        }
       }
       const mem = await memberRoles(env, access);
       if (mem) roles = await relevant(env, mem.roles);
