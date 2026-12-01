@@ -213,6 +213,9 @@ then the control panel shows only a sign-in screen and the broadcast pages stay 
   working on its last good check for **5 days**; after that it asks for the internet once.
 - Taking the Producer role away, or an admin pressing **Block** on the site's Accounts page, stops the overlay at its
   next start-up. **Sign out** (Setup tab, League site) closes it on this PC until someone signs in again.
+- If the site forgets this PC while the overlay is open, the overlay stays open and the League site box on the Setup
+  tab says **Not signed in**, with its own **Sign in with Discord** button: sign in there and the waiting results go,
+  with no restart.
 
 The same sign-in sends each league race's results to the site, by itself: there's no switch. An overlay key pasted
 before v1.5.45 keeps sending results if the sign-in stops working, but keys can't be pasted any more and don't open

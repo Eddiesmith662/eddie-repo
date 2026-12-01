@@ -18,6 +18,7 @@ the site answers. Only league races are sent (the sim says which iRacing league 
 site turns down (e.g. a league that isn't on the site yet) is never deleted: it's moved to data/league-upload/refused/,
 and putting the file back in data/league-upload/ sends it again.
 """
+import contextlib
 import datetime
 import json
 import os
@@ -363,6 +364,10 @@ def queue(live, sess, info, sess_num, official):
     _wake.set()
 
 
+_ONE_AT_A_TIME = threading.Lock()      # requests that carry this PC's sign-in (vsov_...): see _request
+_NO_WAIT = contextlib.nullcontext()    # the sign-in's own code and polling, and overlay keys: nothing to wait for
+
+
 def _request(path, key, body=None, timeout=15):
     """GET (no body) or POST (a body) to the site; key "" sends no Authorization (the sign-in's code and polling)."""
     data = json.dumps(body).encode() if body is not None else None
@@ -370,14 +375,19 @@ def _request(path, key, body=None, timeout=15):
     if key:
         headers["Authorization"] = "Bearer " + key
     req = urllib.request.Request(SITE + path, data=data, method="POST" if data else "GET", headers=headers)
-    try:
-        r = net.urlopen(req, timeout)
-        return r.status, json.loads(r.read().decode("utf-8") or "{}")
-    except urllib.error.HTTPError as e:
+    # With this PC's sign-in, one request at a time. Auto Club Speedway, Nov 30, 2026: at start-up the access check and
+    # the announcer code went to the site in the same second; one was answered ok, the other "the site doesn't
+    # recognise this sign-in", and the site had then forgotten this PC, so the race's results couldn't be sent.
+    # (Each request may renew the Discord sign-in behind it at the site, and two renewals at once sign the PC out.)
+    with (_ONE_AT_A_TIME if str(key).startswith("vsov_") else _NO_WAIT):
         try:
-            return e.code, json.loads(e.read().decode("utf-8") or "{}")
-        except ValueError:
-            return e.code, {}
+            r = net.urlopen(req, timeout)
+            return r.status, json.loads(r.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read().decode("utf-8") or "{}")
+            except ValueError:
+                return e.code, {}
 
 
 def check(key=None):

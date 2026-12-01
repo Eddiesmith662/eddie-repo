@@ -874,7 +874,8 @@
 
   <section class="wide" id="luSetup">
     <h2><span class="t">League site</span><span class="pill" id="luPill">—</span></h2>
-    <div class="url"><span id="luWho" style="align-self:center;margin-right:10px">—</span><button id="luSignOut" hidden>Sign out</button></div>
+    <div class="url"><span id="luWho" style="align-self:center;margin-right:10px">—</span><button id="luSignOut" hidden>Sign out</button><button class="go" id="luSignIn" hidden>Sign in with Discord</button></div>
+    <div class="hint" id="luCode" style="margin:8px 0 0" hidden></div>
     <div class="hint" id="luAccess" style="margin:6px 0 0"></div>
     <label style="margin-top:12px">Results</label>
     <div class="hint" id="luStatus" style="margin:2px 0 0">—</div>
@@ -1924,6 +1925,10 @@ $('gateSignIn').onclick = luSignIn;
 $('gateOther').onclick = async () => { await luCmd({ cmd: 'signout' }); luSignIn(); };
 $('gateRetry').onclick = () => luCmd({ cmd: 'check' });
 $('gateCode').onclick = e => { if (e.target.closest('[data-cancel]')) luCmd({ cmd: 'signincancel' }); };
+// Setup tab: the same sign-in for an overlay that is already open but no longer signed in (Auto Club Speedway, Nov 30,
+// 2026: the site forgot this PC after start-up, and the only Sign in button was on the start-up screen)
+$('luSignIn').onclick = luSignIn;
+$('luCode').onclick = $('gateCode').onclick;
 $('luSignOut').onclick = () => { if (confirm('Sign this PC out of the league site? The overlay closes (the broadcast pages go blank) until someone signs in again.')) luCmd({ cmd: 'signout' }); };
 $('luKeyRemove').onclick = () => { if (confirm('Remove the overlay key saved on this PC? Results keep going with your sign-in.')) luCmd({ cmd: 'removekey' }); };
 function gateRender() {
@@ -1954,6 +1959,15 @@ function luRender() {
   const who = st.user || '';
   $('luWho').textContent = who ? 'Signed in as ' + who : 'Not signed in';
   $('luSignOut').hidden = !who;
+  $('luSignIn').hidden = !!who || !!st.signin;
+  $('luCode').hidden = !st.signin;
+  if (st.signin) {
+    const sg = st.signin;
+    const html = `Code <b style="color:var(--text);letter-spacing:2px">${esc(sg.code)}</b>: check it matches, then press <b>Allow</b> on the GLR HUB page that opened `
+      + `(<a href="${esc(sg.url)}" target="_blank" rel="noopener">open it again</a>). Waiting… ${Math.max(1, Math.ceil(sg.left / 60))} min left. `
+      + `<button class="small" data-cancel>Cancel</button>`;
+    if ($('luCode')._html !== html) $('luCode').innerHTML = $('luCode')._html = html;
+  }
   $('luAccess').textContent = a.state === 'offline' ? a.msg : '';
   $('luAccess').style.color = a.state === 'offline' ? 'var(--yellow)' : '';
   const label = { ok: 'SENT', ready: 'ON', waiting: 'WAITING', error: 'PROBLEM', off: 'OFF' }[st.state] || 'ON';

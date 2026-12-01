@@ -12,3 +12,5 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
+
+League site sign-in: the overlay could be signed out by the site at start-up and still open, so a race's results were saved but not sent, with no way to sign in again short of a restart (seen Nov 30). The overlay now asks the site one thing at a time, and the Setup tab's League site box has its own **Sign in with Discord** button whenever this PC isn't signed in. Results that were waiting go by themselves once you're signed in.
