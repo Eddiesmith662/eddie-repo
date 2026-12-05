@@ -236,6 +236,7 @@
     <span class="lbl">Caution laps</span><button data-laps="+1" title="One more lap under caution (!pacelaps +1)">+1</button><button data-laps="-1" title="One lap fewer (!pacelaps -1)">&minus;1</button>
     <span class="lbl" style="margin-left:6px">Green in</span><input type="number" id="sbN" min="1" max="10" value="2"><button data-laps="n" title="Go green after this many more laps (!pacelaps N)">Set</button></span>
   <span class="grp"><span class="lbl">Restarts</span><button data-restart="single" title="!restart single">Single file</button><button data-restart="double" title="!restart double">Double file</button></span>
+  <span class="grp"><span class="lbl">Pits</span><button data-pits="close" title="Closes the pit entrance (!pitclose)">Close pits</button><button data-pits="open" title="Opens the pit entrance again (!pitopen)">Open pits</button></span>
   <span class="grp" style="flex:1 1 320px"><input id="sbMsg" maxlength="200" placeholder="Message: sent with Throw caution or Advance, or on its own"><button id="sbAll" title="/all: to every driver, even with chat off">Send to everyone</button></span>
   <button id="sbAdvance" title="Sends !advance: ends this session now and moves on to the next one">Advance session</button>
 </div>
@@ -361,7 +362,7 @@ function renderLive() {
   const caution = L.flag === 'caution';
   $('sbYellow').disabled = !on || caution; $('sbYellow').title = caution ? 'It\'s already under caution' : 'Sends !yellow (with the message, if there is one, for everyone to see). Press twice: the first press arms it.';
   document.querySelectorAll('#sbLaps button, #sbN').forEach(b => b.disabled = !on || !caution);
-  document.querySelectorAll('#sessBar [data-restart], #sbAll, #sbAdvance').forEach(b => b.disabled = !on);
+  document.querySelectorAll('#sessBar [data-restart], #sessBar [data-pits], #sbAll, #sbAdvance').forEach(b => b.disabled = !on);
   $('lu').textContent = { off: 'off', setup: 'needs a key', ready: 'on', ok: 'on', waiting: 'waiting', error: 'problem' }[LU.state] || 'off';
   const cars = L.cars || [];
   const html = cars.map(c => `<tr data-idx="${c.idx}" class="${c.idx === L.camCarIdx ? 'cam' : ''}">
@@ -733,6 +734,7 @@ $('sbLaps').onclick = e => {
   sessionAct('laps', b.dataset.laps === 'n' ? $('sbN').value : b.dataset.laps);
 };
 document.querySelectorAll('#sessBar [data-restart]').forEach(b => b.onclick = () => sessionAct('restart', b.dataset.restart));
+document.querySelectorAll('#sessBar [data-pits]').forEach(b => b.onclick = () => sessionAct('pits', b.dataset.pits));
 $('sbAll').onclick = () => sessionAct('all');
 $('sbAdvance').onclick = () => {
   if (!confirm(`End ${L.sessionName || 'this session'} now?\n\nThis sends !advance: iRacing moves straight on to the next session. It can't be undone.`)) return;

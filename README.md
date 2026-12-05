@@ -352,6 +352,7 @@ control from before v1.5.38 kept its calls in `data\race-control`; they're copie
   | Caution laps **+1** / **−1** (under caution only) | `!pacelaps +1` / `!pacelaps -1` |
   | **Green in** N laps **Set** (under caution only) | `!pacelaps N` |
   | Restarts **Single file** / **Double file** | `!restart single` / `!restart double` |
+  | Pits **Close pits** / **Open pits** | `!pitclose` / `!pitopen`: closes the pit entrance by hand under green, and opens it again |
   | **Send to everyone** | `/all <message>`: to every driver, even with chat off |
   | **Advance session** (asks first: it can't be undone) | `!advance <message>`: ends this session and moves on to the next |
 - **Withdraw** a call made by mistake: it stays in the log, crossed out, with who withdrew it and why. If it was sent,

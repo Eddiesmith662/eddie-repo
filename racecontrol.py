@@ -492,6 +492,13 @@ def session_prepare(data, steward, live):
         if how not in ("single", "double"):
             return False, "Single or double file?", None, None
         return True, "", "!restart " + how, "Restarts: %s file" % how
+    if act == "pits":
+        # !pitclose / !pitopen: iRacing's commands for closing the pit entrance by hand under green (its 2021 Season 3
+        # Patch 2 notes). iRacing doesn't tell us whether the pits are open, so both buttons are always there.
+        how = str(data.get("value") or "")
+        if how not in ("close", "open"):
+            return False, "Close or open the pits?", None, None
+        return True, "", "!pit" + how, "Pits closed" if how == "close" else "Pits opened"
     if act == "all":
         if not msg:
             return False, "Type the message first", None, None

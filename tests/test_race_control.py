@@ -438,6 +438,15 @@ class SessionActions(Base):
         self.assertEqual(self.prep("all", message="Pits close next lap")[2], "/all Pits close next lap")
         self.assertEqual(self.prep("advance")[2:], ("!advance", "Advanced from race"))
 
+    def test_close_pits_and_open_pits(self):
+        # Eddie asked (Dec 5, 2026). iRacing's own commands, for closing the pit entrance under green (iRacing's
+        # 2021 Season 3 Patch 2 notes); the message box isn't sent with them
+        self.assertEqual(self.prep("pits", "close")[2:], ("!pitclose", "Pits closed"))
+        self.assertEqual(self.prep("pits", "open")[2:], ("!pitopen", "Pits opened"))
+        self.assertEqual(self.prep("pits", "close", message="Debris at pit entry")[2], "!pitclose")
+        self.assertFalse(self.prep("pits", "sideways")[0])
+        self.assertFalse(self.prep("pits", "close", steward="")[0])
+
     def test_what_iracing_would_refuse_isnt_sent(self):
         self.assertFalse(self.prep("yellow", flag="caution")[0])      # already under caution
         self.assertFalse(self.prep("laps", "+1")[0])                  # caution laps only under caution
@@ -543,6 +552,9 @@ class ServerCommands(unittest.TestCase):
         r = server.race_control_command({"cmd": "session", "action": "restart", "value": "double"})
         self.assertEqual((r["ok"], r["sent"]), (True, "!restart double"))
         self.assertEqual(rc.snapshot()["session"][-1]["label"], "Restarts: double file")
+        r = server.race_control_command({"cmd": "session", "action": "pits", "value": "close"})
+        self.assertEqual((r["ok"], r["sent"]), (True, "!pitclose"))
+        self.assertEqual(rc.snapshot()["session"][-1]["label"], "Pits closed")
         self.assertFalse(server.race_control_command({"cmd": "session", "action": "all"})["ok"])
 
     def test_off_when_not_in_race_control_mode(self):

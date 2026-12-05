@@ -202,6 +202,31 @@ class Placing(unittest.TestCase):
         finally:
             page.close()
 
+    def test_close_pits_and_open_pits_are_on_the_session_strip(self):
+        # Eddie asked (Dec 5, 2026): two buttons beside Restarts, off until iRacing is connected
+        page = self.browser.new_page()
+        try:
+            with open(os.path.join(STATIC, "racecontrol.html"), encoding="utf-8") as f:
+                page.set_content(f.read())
+            page.add_script_tag(path=os.path.join(STATIC, "rcmap.js"))
+            got = page.evaluate("""async () => {
+                const sent = []; window.fetch = (u, o) => { sent.push([u, o && o.body]); return Promise.resolve(new Response('{"ok":true,"sent":"x"}')); };
+                const btns = () => [...document.querySelectorAll('#sessBar [data-pits]')];
+                L = {connected: false}; renderLive();
+                const off = btns().map(b => b.disabled);
+                L = {connected: true, flag: 'green'}; renderLive();
+                const on = btns().map(b => b.disabled);
+                btns().forEach(b => b.click());
+                await new Promise(r => setTimeout(r, 50));
+                return {names: btns().map(b => b.textContent), off, on, sent: sent.filter(s => s[0] === '/api/rc' && s[1]).map(s => s[1])};
+            }""")
+            self.assertEqual(got["names"], ["Close pits", "Open pits"])
+            self.assertEqual((got["off"], got["on"]), ([True, True], [False, False]))
+            acts = [(b["cmd"], b["action"], b["value"]) for b in map(json.loads, got["sent"])]
+            self.assertEqual(acts, [("session", "pits", "close"), ("session", "pits", "open")])
+        finally:
+            page.close()
+
     def test_a_call_is_two_short_lines_and_a_click_shows_the_rest(self):
         # Nov 14, 2026: with Calls a third of the page wide, a call with a long reason was 137 px tall (173 at
         # 1366x768) and the panel showed one or two. Now each is two lines; a click gives the full reason and command.

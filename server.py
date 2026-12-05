@@ -1890,7 +1890,7 @@ def race_control_command(d):
         racecontrol.clear_log(steward, car, text, ok, msg, live)
         STATE.notify()
         return {"ok": ok, "error": msg if not ok else "", "sent": text}
-    if cmd == "session":           # the Session strip: caution, caution laps, restarts, message to everyone, advance
+    if cmd == "session":           # the Session strip: caution, caution laps, restarts, pits, message to everyone, advance
         ok, msg, text, label = racecontrol.session_prepare(d, steward, live)
         if not ok:
             return {"ok": False, "error": msg}
