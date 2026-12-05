@@ -1383,7 +1383,8 @@ async function applyTheme(res, db, url, request) {
     .replace("__THEME_SWITCH__", t.dark ? MODE_SWITCH : "")
     .replace("__THEME_BRAND__", t.brand(esc(short)))
     // a named site (the GLR theme is GLR HUB): its name after each page's title; the home page is just the name
-    .replace(/<title>([^<]*)<\/title>/, (m, x) => !t.name ? m : `<title>${/^VSPEED GLR/.test(x) ? t.name : `${x} · ${t.name}`}</title>`);
+    // (" TEST" on the home page: Dec 5 2026, a test that a push from the GLR chat's own folder still deploys)
+    .replace(/<title>([^<]*)<\/title>/, (m, x) => !t.name ? m : `<title>${/^VSPEED GLR/.test(x) ? `${t.name} TEST` : `${x} · ${t.name}`}</title>`);
   return new Response(html, { status: res.status, headers: res.headers });
 }
 

@@ -245,7 +245,7 @@ test("officials take a driver out of the playoffs on the Rules page, and saving 
 test("the GLR theme's site is called GLR HUB: in the header and the browser tab", async () => {
   const s = await seeded(1);
   const home = (await s.page("/")).html;
-  assert.match(home, /<title>GLR HUB<\/title>/);
+  assert.match(home, /<title>GLR HUB TEST<\/title>/);
   assert.match(home, /<b class="hub">GLR <span>HUB<\/span><\/b>/);
   assert.match((await s.page("/test-cup/standings")).html, /<title>Test Cup standings · GLR HUB<\/title>/);
   await s.signIn();
