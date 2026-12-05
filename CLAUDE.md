@@ -32,8 +32,10 @@ Three Claude chats work on this repo at once, all on `main`. Each owns one piece
   tests again, then push. Work left unpushed is invisible to the other chats. If the rebase conflicts, stop and tell the
   user; never force-push, and never undo another chat's commit.
 - **Releases come only from the overlay chat.** Race control ships inside overlay releases: the race control chat says
-  when a change is ready, and the overlay chat checks it (tests, demo, live where it matters), writes the release notes,
-  and bumps VERSION after the user publishes. The GLR site needs no release: a push to `main` deploys it.
+  when a change is ready, and the overlay chat checks it (tests, demo, live where it matters) and writes the release
+  notes. The overlay chat publishes the release itself, and only when Eddie says to release (since v1.5.56, Dec 5,
+  2026): never because the notes file has something in it. Then it bumps VERSION. The GLR site needs no release: a
+  push to `main` deploys it.
 - **Release notes go in `NEXT-RELEASE.md`.** A change producers or stewards will notice adds its short paragraph there
   in the same commit (how: the top of that file). The overlay chat tidies them for the release and empties the file
   after publishing.
@@ -75,4 +77,8 @@ Three Claude chats work on this repo at once, all on `main`. Each owns one piece
 - Before big changes, make a dated copy of the whole folder next to it.
 - Don't run the overlay against the real `data/` folder to test: copy the program into the scratchpad with its own
   `data/`, or set `VSPEED_DATA`.
-- Releases: push to main with release notes; the tag is published by hand, then VERSION is bumped (plan doc).
+- Releases, when Eddie says "release it": pull, run the tests, tidy the notes in `NEXT-RELEASE.md` and show them in
+  the reply, then publish with GitHub's tool (signed in on this PC as Eddie; not on PATH):
+  `"C:\Program Files\GitHub CLI\gh.exe" release create vX.Y.Z -R Eddiesmith662/eddie-repo --target <the commit on main> --title vX.Y.Z --notes-file <the notes> --latest`.
+  The tagged commit's VERSION must be X.Y.Z, and the release needs its notes: producers see them when the update is
+  offered. Check `releases/latest` shows the new tag, then bump VERSION, empty the notes file and push.
