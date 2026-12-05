@@ -153,7 +153,9 @@ RCMap.geometry(layers), RCMap.at and RCMap.onPitRoad are the maths on their own,
     parts.sort((x, y) => x.near.d - y.near.d);
     const sf = parts[0], i0 = sf.near.i;
     const tan = { x: line[(i0 + 3) % N].x - line[(i0 - 3 + N) % N].x, y: line[(i0 + 3) % N].y - line[(i0 - 3 + N) % N].y };
-    const arrow = parts[1];
+    // Kentucky's layer is the line drawn twice, one on top of the other, and no arrow: the copy was taken for the
+    // arrow and the cars ran backwards (found Dec 5, 2026). A second shape on the line itself isn't an arrow.
+    const arrow = parts.slice(1).find(p => Math.sqrt(d2(p.c, sf.c)) > 5);
     if (!arrow) return { i0, dir: 1, sure: false };
     // the arrow's tip is its point furthest from its middle: which way along the track does it point?
     const tip = arrow.pts.reduce((best, p) => d2(p, arrow.c) > d2(best, arrow.c) ? p : best, arrow.pts[0]);

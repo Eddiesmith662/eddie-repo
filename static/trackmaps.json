@@ -1,5 +1,5 @@
 {
- "about": "iRacing's official track maps for race control's map: iRacing track id -> the map's folder at https://members-assets.iracing.com/public/track-maps/<folder>/ (layers: background, inactive, active, pitroad, start-finish, turns) and the track's name. Every layout at every venue on GLR's schedules (GLR HUB, Nov 7 2026); the folders were found from the track pages at brakinglab.com and each was checked to load from iRacing. The maps are loaded from iRacing when a race opens, never copied here. A track that's missing: add one line (its id is in the 'No map' message on the Map tab). \"runs\" (clockwise or anticlockwise, as seen on the map) is only for maps whose start/finish layer is a single arrow beside the track, which doesn't show the direction of travel (Nov 8, 2026); on the rest the map reads it from the start/finish line and its arrow.",
+ "about": "iRacing's official track maps for race control's map: iRacing track id -> the map's folder at https://members-assets.iracing.com/public/track-maps/<folder>/ (layers: background, inactive, active, pitroad, start-finish, turns) and the track's name. Every layout at every venue on GLR's schedules (GLR HUB, Nov 7 2026); the folders were found from the track pages at brakinglab.com and each was checked to load from iRacing. The maps are loaded from iRacing when a race opens, never copied here. A track that's missing: add one line (its id is in the 'No map' message on the Map tab). \"runs\" (clockwise or anticlockwise, as seen on the map) is only for maps whose start/finish layer is a single arrow beside the track, which doesn't show the direction of travel (Nov 8, 2026); on the rest the map reads it from the start/finish line and its arrow. Also for maps with no arrow the map can read (Dec 5, 2026): Kentucky (the line drawn twice, no arrow), Kansas' road courses (only the line), and Chicago, Lucas Oil and Coronado (line and arrow drawn as one shape); which way each runs was read off iRacing's turn numbers.",
  "base": "https://members-assets.iracing.com/public/track-maps/",
  "tracks": {
   "20": {
@@ -208,7 +208,8 @@
   },
   "188": {
    "folder": "tracks_kentucky/188-kentucky-oval",
-   "name": "[Legacy] Kentucky Speedway - 2011 - Oval"
+   "name": "[Legacy] Kentucky Speedway - 2011 - Oval",
+   "runs": "anticlockwise"
   },
   "189": {
    "folder": "tracks_kentucky/189-kentucky-legend",
@@ -250,11 +251,13 @@
   },
   "215": {
    "folder": "tracks_kansas/215-kansas-full",
-   "name": "Kansas Speedway - Road Course"
+   "name": "Kansas Speedway - Road Course",
+   "runs": "anticlockwise"
   },
   "216": {
    "folder": "tracks_kansas/216-kansas-short",
-   "name": "Kansas Speedway - Infield Road Course"
+   "name": "Kansas Speedway - Infield Road Course",
+   "runs": "clockwise"
   },
   "225": {
    "folder": "tracks_california/225-california-oval",
@@ -350,7 +353,8 @@
   },
   "371": {
    "folder": "tracks_kentucky_2020/371-kentucky-2020-oval",
-   "name": "Kentucky Speedway - Oval"
+   "name": "Kentucky Speedway - Oval",
+   "runs": "anticlockwise"
   },
   "381": {
    "folder": "tracks_daytona_2011/381-daytona-2011-roadnascar2020",
@@ -373,7 +377,8 @@
   },
   "405": {
    "folder": "tracks_chicago/405-chicago",
-   "name": "Chicago Street Course - Prototype"
+   "name": "Chicago Street Course - Prototype",
+   "runs": "clockwise"
   },
   "407": {
    "folder": "tracks_spielberg/407-spielberg-north",
@@ -421,7 +426,8 @@
   },
   "452": {
    "folder": "tracks_wheatland/452-wheatland",
-   "name": "Lucas Oil Speedway - Dirt Oval"
+   "name": "Lucas Oil Speedway - Dirt Oval",
+   "runs": "anticlockwise"
   },
   "453": {
    "folder": "tracks_indianapolis/453-indianapolis-2022-oval",
@@ -449,7 +455,8 @@
   },
   "483": {
    "folder": "tracks_chicago/483-chicago-2023",
-   "name": "Chicago Street Course - 2023 Cup"
+   "name": "Chicago Street Course - 2023 Cup",
+   "runs": "clockwise"
   },
   "522": {
    "folder": "tracks_indianapolis/522-indianapolis-2022-ovalnascar",
@@ -521,7 +528,8 @@
   },
   "589": {
    "folder": "tracks_coronado/589-coronado",
-   "name": "Qualcomm Circuit (Naval Base Coronado)"
+   "name": "Qualcomm Circuit (Naval Base Coronado)",
+   "runs": "anticlockwise"
   },
   "596": {
    "folder": "tracks_roadamerica/596-roadamerica-2026-full",

@@ -33,6 +33,14 @@ class TrackList(unittest.TestCase):
         # the maps whose start/finish is a single arrow, at the ovals GLR races (Nov 8, 2026)
         for tid in ("214", "400", "418", "419"):
             self.assertEqual(self.maps["tracks"][tid]["runs"], "anticlockwise")
+        # the maps with no arrow the map can read (Dec 5, 2026): Kentucky draws the line twice and no arrow, Kansas'
+        # road courses draw only the line, and Chicago, Lucas Oil and Coronado draw line and arrow as one shape.
+        # Which way each runs was read off iRacing's own turn numbers. Kentucky and the Kansas road course ran
+        # backwards before this.
+        for tid, runs in (("188", "anticlockwise"), ("371", "anticlockwise"), ("215", "anticlockwise"),
+                          ("216", "clockwise"), ("405", "clockwise"), ("483", "clockwise"),
+                          ("452", "anticlockwise"), ("589", "anticlockwise")):
+            self.assertEqual(self.maps["tracks"][tid].get("runs"), runs, self.maps["tracks"][tid]["name"])
 
     def test_glr_venues_are_there(self):
         names = " ".join(t["name"] for t in self.maps["tracks"].values())
@@ -330,6 +338,23 @@ class Placing(unittest.TestCase):
         anti, clock = quarter("anticlockwise"), quarter("clockwise")
         self.assertTrue(anti["sure"] and clock["sure"])
         self.assertGreater(anti["at"]["x"], 1600)   # along the bottom to the right, then up: anticlockwise as drawn
+        self.assertLess(clock["at"]["x"], 320)
+
+    def test_a_start_finish_line_drawn_twice_is_not_an_arrow(self):
+        # Kentucky (both ovals): iRacing's start/finish layer is the line drawn twice, one on top of the other, and no
+        # arrow. The map took the second copy for the arrow, read a direction off it and was sure: the cars ran
+        # backwards. Now it isn't sure, so the track list's "runs" decides.
+        twice = SF.replace('<polygon points="%s" fill="red"/>', '<rect x="955" y="855" width="10" height="110" fill="red"/>')
+
+        def quarter(runs):
+            return self.page.evaluate("""([active, sf, runs]) => {
+                const g = RCMap.geometry({active, 'start-finish': sf}, runs);
+                return {sure: g.sure, at: RCMap.at(g, 0.25)};
+            }""", [OVAL, twice, runs])
+        self.assertFalse(quarter(None)["sure"])
+        anti, clock = quarter("anticlockwise"), quarter("clockwise")
+        self.assertTrue(anti["sure"] and clock["sure"])
+        self.assertGreater(anti["at"]["x"], 1600)
         self.assertLess(clock["at"]["x"], 320)
 
     def test_an_incident_is_marked_on_the_map_for_a_minute(self):
