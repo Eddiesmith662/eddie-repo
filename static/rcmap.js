@@ -71,6 +71,60 @@ RCMap.geometry(layers), RCMap.at and RCMap.onPitRoad are the maths on their own,
     return { pts: out, length: total };
   }
   function nearest(line, p) { let bi = 0, bd = Infinity; line.forEach((q, i) => { const d = d2(q, p); if (d < bd) { bd = d; bi = i; } }); return { i: bi, d: Math.sqrt(bd) }; }
+  // A track drawn as ONE outline. Most maps draw the track as two edges (two loops). 19 on the list (Suzuka, Spa,
+  // Monza GP, Watkins Glen Boot, VIR Full and Grand, Sebring International, Hungaroring, Pocono East, Coronado)
+  // draw a single outline instead: along one edge from one end of the track to the other, across, and back along
+  // the other edge, with the two ends nearly meeting. Taken as the racing line, that sent the cars round at double
+  // speed and then back the other way (Suzuka, Dec 3, 2026, lone qualifying). Here the outline is told apart from a
+  // real single line (nearly every point has another point of the loop a track's width away, far along the loop),
+  // then walked from a pair of points across the track from each other, one each way along its edge, to both
+  // ends: the middles of the pairs are the centre line. Returns null if the loop isn't such an outline.
+  function outlineCentre(L) {
+    const M = L.length, far = Math.round(M * 0.03), mod = k => (k % M + M) % M;
+    const samples = [];
+    for (let i = 0; i < M; i += 10) {
+      let bj = -1, bd = Infinity;
+      for (let j = 0; j < M; j += 2) {
+        if (Math.min(mod(j - i), mod(i - j)) <= far) continue;
+        const d = d2(L[i], L[j]); if (d < bd) { bd = d; bj = j; }
+      }
+      if (bj >= 0) samples.push({ i, j: bj, d: Math.sqrt(bd) });
+    }
+    if (samples.length < 20) return null;
+    const ds = samples.map(s => s.d).sort((a, b) => a - b);
+    const width = ds[ds.length >> 1];                              // the track's width on the map
+    if (!(width < 45 && ds[Math.floor(ds.length * 0.9)] < width * 3)) return null;
+    const win = Math.max(8, Math.round(M * 0.012));                // how far along its edge the other point may move in one step
+    const walk = (i, j, step) => {                                 // i goes one way along its edge, j the other, until they meet
+      const out = [];
+      for (let n = 0; n < M; n++) {
+        const left = mod((j - i) * step);                          // points still between them
+        if (left <= 1) return out;
+        i = mod(i + step);
+        let bj = j, bd = Infinity;
+        for (let k = 0; k <= Math.max(0, Math.min(win, left - 2)); k++) {
+          const c = mod(j - step * k), d = d2(L[i], L[c]);
+          if (d < bd) { bd = d; bj = c; }
+        }
+        if (Math.sqrt(bd) > width * 4) return null;                // not across the track from each other: a bad start
+        j = bj;
+        out.push({ x: (L[i].x + L[j].x) / 2, y: (L[i].y + L[j].y) / 2 });
+      }
+      return null;
+    };
+    let total = 0;
+    for (let k = 1; k < M; k++) total += Math.sqrt(d2(L[k], L[k - 1]));
+    samples.sort((a, b) => Math.abs(a.d - width) - Math.abs(b.d - width));
+    for (const s of samples.slice(0, 40)) {                        // a start where two parts of the track cross is thrown out
+      const fwd = walk(s.i, s.j, 1), back = fwd && walk(s.i, s.j, -1);
+      if (!back) continue;
+      const line = back.reverse().concat([{ x: (L[s.i].x + L[s.j].x) / 2, y: (L[s.i].y + L[s.j].y) / 2 }], fwd);
+      let len = 0;
+      for (let k = 1; k < line.length; k++) len += Math.sqrt(d2(line[k], line[k - 1]));
+      if (len > total * 0.35 && len < total * 0.65) return line;   // about half the outline: once round the track
+    }
+    return null;
+  }
   function centreLine(activeText) {
     const { g, els } = shapes(activeText);
     let loops = [];
@@ -78,8 +132,12 @@ RCMap.geometry(layers), RCMap.at and RCMap.onPitRoad are the maths on their own,
     g.remove();
     if (!loops.length) return null;
     loops.sort((a, b) => b.length - a.length);
+    if (loops.length < 2) {              // one loop: an outline of both edges, or a single line (the centre line itself)
+      let mid = null;
+      try { mid = outlineCentre(loops[0]); } catch (e) { console.warn('Race control map: outline not read', e); }
+      return resample(mid || loops[0], N, true).pts;
+    }
     const a = resample(loops[0], N, true).pts;
-    if (loops.length < 2) return a;      // drawn as a single line: that is the centre line
     const b = resample(loops[1], N * 2, true).pts;
     return resample(a.map(p => { const q = b[nearest(b, p).i]; return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; }), N, true).pts;
   }

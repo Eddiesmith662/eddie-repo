@@ -77,6 +77,11 @@ class TrackIdAndIncidentPlaces(unittest.TestCase):
 OVAL = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080">
 <path fill="#fff" fill-rule="evenodd" d="M160,540 A800,400 0 1,0 1760,540 A800,400 0 1,0 160,540 Z
  M240,540 A720,320 0 1,0 1680,540 A720,320 0 1,0 240,540 Z"/></svg>"""
+# the same oval drawn the way iRacing draws Suzuka, Spa, Monza and others: not two edges but ONE outline, which runs
+# round the outer edge from one end of the track to the other, across, and back along the inner edge. The two ends
+# nearly meet (here at the top, x=940 and x=980). The track is 20 wide, as on iRacing's maps (15 to 20).
+OUTLINE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080">
+<path fill="#fff" d="M980,140.1 A800,400 0 1,1 940,140.1 L940,160.1 A780,380 0 1,0 980,160.1 Z"/></svg>"""
 # start/finish across the bottom straight at x=960; the arrow beside it points %s
 SF = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080">
 <rect x="955" y="855" width="10" height="110" fill="red"/>
@@ -142,6 +147,30 @@ class Placing(unittest.TestCase):
         self.assertLess(three["x"], 320)
         r = self.place(LEFT, [0.25])
         self.assertLess(r["pts"][0]["x"], 320)                  # the other way round
+
+    def test_a_track_drawn_as_one_outline_is_lapped_once_and_forwards(self):
+        # Suzuka, Dec 3, 2026 (lone qualifying): cars went round the map at double speed, then came back the other
+        # way. iRacing draws that track as one outline (up one edge, back down the other), and the map took the
+        # outline for the racing line. 19 tracks on the list are drawn like that (Spa, Monza, Watkins Glen Boot...).
+        import math
+        steps = [k / 100 for k in range(101)]
+        r = self.page.evaluate("""([active, sf, positions]) => {
+            const g = RCMap.geometry({active, 'start-finish': sf});
+            return {sure: g.sure, pts: positions.map(p => RCMap.at(g, p))};
+        }""", [OUTLINE, SF % RIGHT, steps])
+        pts = r["pts"]
+        self.assertTrue(r["sure"])
+        self.assertAlmostEqual(pts[0]["x"], 960, delta=12)        # start/finish, half way between the edges
+        self.assertAlmostEqual(pts[0]["y"], 540 + 390, delta=4)   # (edges at 400 and 380)
+        self.assertGreater(pts[25]["x"], 1600)                    # right, over the top, the left end: as the oval
+        self.assertLess(pts[50]["y"], 240)
+        self.assertLess(pts[75]["x"], 320)
+        # round the centre (960,540) every step goes the same way, a little at a time: never back, never a jump
+        angles = [math.atan2(p["y"] - 540, p["x"] - 960) for p in pts]
+        for k, (a, b) in enumerate(zip(angles, angles[1:])):
+            turn = (a - b + math.pi) % (2 * math.pi) - math.pi
+            self.assertGreater(turn, 0, "the car goes backwards at lap position %.2f" % steps[k])
+            self.assertLess(turn, 0.2, "the car jumps at lap position %.2f" % steps[k])
 
     def test_the_camera_buttons_list_iracings_cameras_and_light_the_current_one(self):
         # a steward asked (Nov 14, 2026) for the overlay's camera list on the Race Control page
