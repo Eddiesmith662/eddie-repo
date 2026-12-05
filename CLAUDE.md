@@ -13,12 +13,16 @@ The latest handoff note (`HANDOFF-*.md`) says what was done most recently and wh
 
 Three Claude chats work on this repo at once, all on `main`. Each owns one piece:
 
-| Chat | Owns | Where it runs |
+| Chat | Owns | Its folder on the producer's PC |
 | --- | --- | --- |
-| Overlay | the root Python program and `static/` (all but the race control files), `tests/`, releases | the producer's PC (`C:\vspeed-overlay`), with iRacing |
-| Race control | `racecontrol.py`, `simchat.py`, `static/racecontrol.html`, `start-race-control.bat`, and the race control parts of `server.py` | its own chat |
-| GLR site | `glr/` | its own chat |
+| Overlay | the root Python program and `static/` (all but the race control files), `tests/`, releases | `C:\vspeed-overlay`: the producer's real install, with `data\` and iRacing |
+| Race control | `racecontrol.py`, `simchat.py`, `static/racecontrol.html`, `start-race-control.bat`, and the race control parts of `server.py` | `C:\vspeed-racecontrol` |
+| GLR site | `glr/` | `C:\vspeed-glr` |
 
+- **One folder per chat.** Since Dec 5, 2026 all three chats are Claude Code sessions on the producer's PC, each in
+  its own clone of the repo (the table above), on `main`. Work only in your own folder: never edit, test or commit in
+  another chat's folder, so one chat's unfinished changes can't reach another's tests or commits. Only
+  `C:\vspeed-overlay` has the producer's `data\`; the other two clones have none. The chats meet only on GitHub.
 - **Stay in your piece.** A change mostly in another chat's piece is that chat's job: say so and stop. A job that
   touches two pieces goes to the chat for the side that changes most (plan doc). Shared files (`server.py`, `README.md`,
   `CLAUDE.md`, `datafiles.py`, `tests/support.py`): change only what the task needs, and say in the commit message what
