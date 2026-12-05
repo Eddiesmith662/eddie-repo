@@ -328,7 +328,25 @@ export async function getSeries(db, key) {
     seasons.get(k).events.push(e);
   }
   sr.seasons = [...seasons.values()];
+  // who runs it, for the line under the series' name (current series only). Never allowed to stop a page.
+  try { sr.directors = sr.past ? [] : await seriesDirectorNames(db, sr.id); } catch { sr.directors = []; }
   return sr;
+}
+
+// The names of a series' Series Directors, for everyone to see (Dec 2026): the people assigned on the Accounts page.
+// Each is shown by the name of the driver they linked, or their Discord name if they don't race. Someone the site last
+// saw without the Series Director role in Discord isn't listed, since the assignment only works with the role; nobody is
+// listed until that role is saved on Site settings.
+export async function seriesDirectorNames(db, seriesId) {
+  const role = await getSetting(db, "official_role");
+  if (!role) return [];
+  const rows = (await db.prepare(`SELECT sd.discord_id, a.name AS discord_name, d.name AS driver FROM series_directors sd
+      LEFT JOIN accounts a ON a.discord_id = sd.discord_id LEFT JOIN driver_links l ON l.discord_id = sd.discord_id
+      LEFT JOIN drivers d ON d.cust_id = l.cust_id WHERE sd.series_id = ? ORDER BY sd.assigned_at, sd.discord_id`).bind(seriesId).all()).results;
+  if (!rows.length) return [];
+  const roles = await accountRoles(db);       // as of each person's last visit; someone never checked is still listed
+  return rows.filter(r => !roles.has(r.discord_id) || roles.get(r.discord_id).includes(role))
+    .map(r => String(r.driver || r.discord_name || "").trim()).filter(Boolean);
 }
 
 export async function seriesById(db, id) {

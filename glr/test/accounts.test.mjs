@@ -203,3 +203,33 @@ test("driver info: the linked driver writes it, everyone sees it, the API has it
   assert.match(h, /Test Admin updated Racer C.{1,6}s driver info \(team, bio\)/);
   assert.equal((await s.json("/api/drivers/102")).driver.profile.team, "");
 });
+
+test("a current series names its Series Directors under its name, for everyone", async () => {
+  const s = await site();
+  await s.addRace({ sub: 9100, date: week(0), league: 5555, leagueName: "GLR Other SERIES", season: 600 });
+  const OFFICIAL = "333333", a = { id: "70", roles: [OFFICIAL], nick: "Cup Director" }, b = { id: "71", roles: [OFFICIAL], nick: "Second Director" };
+  await signInTo(s, a);
+  await s.post("/me/driver", { cust: "102", back: "/" });                 // the driver Racer C: shown by that name
+  await signInTo(s, b);
+  await s.post("/me/driver", { cust: "0", back: "/" });                   // doesn't race: shown by their Discord name
+  await s.signIn(ADMIN);
+  await s.post("/accounts", { action: "direct", id: "70", series: "4242" });
+  await s.post("/accounts", { action: "direct", id: "71", series: "4242" });
+  // nobody is a director until the Series Director role is saved on Site settings
+  assert.doesNotMatch(text((await s.page("/test-cup")).html), /Series Director/);
+  await s.post("/settings", { theme: "glr", short: "GLR", steward_role: "", producer_role: "", official_role: OFFICIAL });
+  await signInTo(s, a); await signInTo(s, b);                             // the site reads their roles again when they next use it
+  s.cookie = "";                                                          // a visitor who isn't signed in
+  for (const p of ["/test-cup", "/test-cup/standings", "/test-cup/schedule"]) assert.match(text((await s.page(p)).html), /Series Directors: Racer C, Second Director/, p);
+  assert.doesNotMatch(text((await s.page("/other")).html), /Series Director/);       // a series with nobody assigned: no line
+  assert.doesNotMatch(JSON.stringify(await s.json("/api/series/test-cup")), /Racer C|Second Director|directors/);
+  // someone the site last saw without the role in Discord isn't named
+  await signInTo(s, { ...a, roles: [] });
+  s.cookie = "";
+  const t = text((await s.page("/test-cup")).html);
+  assert.match(t, /Series Director: Second Director/);
+  assert.doesNotMatch(t, /Racer C,/);
+  // a finished series doesn't name anyone
+  s.DB.raw.prepare("UPDATE series SET past = 1 WHERE id = 4242").run();
+  assert.doesNotMatch(text((await s.page("/test-cup")).html), /Series Director/);
+});
