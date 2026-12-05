@@ -1,4 +1,4 @@
-# Next release: v1.5.55 (draft)
+# Next release: v1.5.56 (draft)
 
 The release notes for the next overlay release, built up as changes land. Producers see the notes in the black window
 when the update is offered (the first 25 lines), so each change gets one short paragraph in plain words: what's
@@ -12,8 +12,6 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
-
-League site sign-in: the overlay could be signed out by the site at start-up and still open, so a race's results were saved but not sent, with no way to sign in again short of a restart (seen Nov 30). The overlay now asks the site one thing at a time, and the Setup tab's League site box has its own **Sign in with Discord** button whenever this PC isn't signed in. Results that were waiting go by themselves once you're signed in.
 
 Race control map: at Suzuka the cars went round the map at double speed and then came back the other way (seen Dec 3, in qualifying). iRacing draws that track, and some others on our list, differently from the rest, and the map misread the drawing. Fixed for Suzuka and the others drawn that way: Spa, Monza Grand Prix, Watkins Glen Boot, VIR Full and Grand, Sebring International, Hungaroring and Pocono East. Nothing to do.
 
