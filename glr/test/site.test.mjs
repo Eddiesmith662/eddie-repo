@@ -333,3 +333,20 @@ test("the Schedule tab lists the season in order, first race to last, with past 
   await s.post("/test-cup/rules", { action: "season_add", name: "2027 Season 1" });
   assert.match(text((await s.page("/test-cup/schedule")).html), /2027 Season 1 1 race Race When/);
 });
+
+test("playoff standings say how many of the round's races are run: 'Round of 8 - after race 1 of 2'", async () => {
+  // Dec 2026: the ARCA standings said "Round of 8 · race 2 of 2" after the round's first race (it counted the next race),
+  // which read as if both races were run. The page and the widget now count the races run, like the Discord posts.
+  const s = makeSite();
+  await s.addRace({ sub: 1000, date: week(0) });
+  await s.signIn();
+  await s.post("/test-cup/rules", { count: "1000", source: "table", table: "40, 35, 30", others: "1", po: "on", regularRaces: "1", field: "8", minStarts: "1",
+    r0_name: "Round of 8", r0_races: "2", r0_drivers: "8", r1_name: "Final 4", r1_races: "1", r1_drivers: "4", r1_final: "on" });
+  for (const p of ["/test-cup/standings", "/test-cup/widget/standings"]) assert.match(text((await s.page(p)).html), /Round of 8 - after race 0 of 2/, p);
+  await s.addRace({ sub: 1001, date: week(1) });
+  for (const p of ["/test-cup/standings", "/test-cup/widget/standings"]) {
+    const t = text((await s.page(p)).html);
+    assert.match(t, /Round of 8 - after race 1 of 2/, p);
+    assert.doesNotMatch(t, /race 2 of 2/, p);
+  }
+});

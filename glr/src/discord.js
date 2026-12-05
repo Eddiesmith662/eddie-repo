@@ -50,7 +50,7 @@ export function standingsPost(sr, season, st, ev, origin) {
     let title, lines;
     if (po.enabled && p && p.started) {
       const cur = p.current;
-      title = `${cur.name}${cur.finale && cur.complete ? " · final" : ` · after race ${cur.ran} of ${cur.races}`}`;
+      title = `${cur.name}${cur.finale && cur.complete ? " · final" : ` - after race ${cur.ran} of ${cur.races}`}`;
       const cutAt = !cur.finale && cur.spots < cur.rows.length ? cur.rows.findIndex(r => !r.through) : -1;
       lines = [];
       cur.rows.forEach((r, i) => {

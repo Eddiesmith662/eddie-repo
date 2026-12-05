@@ -1012,7 +1012,7 @@ function standingsBody(st) {
     if (po.enabled && p && p.started) {
       const cur = p.current;
       const champ = cur.finale && cur.complete;
-      body += `<h2>${esc(cur.name)}${champ ? " (final)" : ` · race ${Math.min(cur.ran + (cur.complete ? 0 : 1), cur.races)} of ${cur.races}`}</h2>`;
+      body += `<h2>${esc(cur.name)}${champ ? " (final)" : ` - after race ${cur.ran} of ${cur.races}`}</h2>`;
       if (!cur.finale) body += `<p class="tag">${cur.spots} go through to the next round${cur.winAdvances ? "; a win in this round guarantees a spot" : ""}${cur.missMustWin ? "; a driver who misses a race must win to go through" : ""}.${cur.tieAtCut ? " <b>Drivers are tied on points at the cut</b> — the Series Director settles it." : ""}</p>`;
       body += roundTable(cur);
       for (const rd of [...p.rounds].reverse().slice(1)) {
@@ -1057,7 +1057,7 @@ function standingsCard(sr, season, st, origin) {
     const p = g.playoffs, klass = st.groups.length > 1 ? `${esc(g.carClass || "")} · ` : "";
     if (po.enabled && p && p.started) {
       const cur = p.current;
-      inner += `<h2>${klass}${esc(cur.name)}${cur.finale && cur.complete ? " (final)" : ` · after race ${cur.ran} of ${cur.races}`}</h2>` + roundTable({ ...cur, rows: cur.rows.slice(0, CARD_ROWS) });
+      inner += `<h2>${klass}${esc(cur.name)}${cur.finale && cur.complete ? " (final)" : ` - after race ${cur.ran} of ${cur.races}`}</h2>` + roundTable({ ...cur, rows: cur.rows.slice(0, CARD_ROWS) });
       cut += Math.max(0, cur.rows.length - CARD_ROWS);
     } else {
       const cutAfter = po.enabled ? cutRow(g) : 0;
@@ -1424,7 +1424,7 @@ function standingsWidget(sr, season, st, rows, cls) {
     const p = g.playoffs;
     if (po.enabled && p && p.started) {
       const cur = p.current, cutAt = !cur.finale && cur.spots < cur.rows.length ? cur.rows.findIndex(r => !r.through) : -1;
-      body += `<div class="tag" style="margin:-2px 0 6px">${esc(cur.name)}${cur.finale && cur.complete ? " · final" : ` · race ${Math.min(cur.ran + (cur.complete ? 0 : 1), cur.races)} of ${cur.races}`}</div>`;
+      body += `<div class="tag" style="margin:-2px 0 6px">${esc(cur.name)}${cur.finale && cur.complete ? " · final" : ` - after race ${cur.ran} of ${cur.races}`}</div>`;
       body += `<div class="box"><table><tr><th class="n">Pos</th><th></th><th>Driver</th><th class="n">Pts</th><th class="n">${cur.finale ? "Behind" : "To cut"}</th><th></th></tr>` +
         cur.rows.slice(0, rows).map((r, i) => `<tr${i === cutAt ? ' class="cut"' : ""}><td class="n">${r.pos}</td>${chgCell(r.chg)}<td class="nm">${r.number ? `<span class="tag">#${esc(r.number)}</span> ` : ""}${wDriver(r.custId, r.name)}</td>
           <td class="n"><b>${r.points}</b></td><td class="n">${cur.finale ? (r.behind ? -r.behind : "") : r.toCut != null && !/win/.test(r.status) ? (r.toCut > 0 ? "+" : "") + r.toCut : ""}</td>
