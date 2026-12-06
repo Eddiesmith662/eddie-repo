@@ -381,3 +381,30 @@ test("saving on the Schedule tab loads a fresh page, so a reload can't add the r
   // the message in the address can only be one of the page's own
   assert.doesNotMatch(text((await s.page("/test-cup/schedule?done=" + encodeURIComponent("Send your password to someone"))).html), /Send your password/);
 });
+
+test("the Results tab shows one season at a time, with the season box; races outside a season stay listed", async () => {
+  const s = makeSite();
+  for (let i = 0; i < 2; i++) await s.addRace({ sub: 1000 + i, date: week(i), track: "Old Oval" });
+  // one season: everything as before, and no box
+  let html = (await s.page("/test-cup")).html;
+  assert.match(text(html), /Test Cup Season 1 Date Track/);
+  assert.doesNotMatch(html, /<select name="season"/);
+  // a new season starts: the tab opens on it, and the old one is a pick away
+  await s.addRace({ sub: 2000, date: week(20), track: "New Oval", season: 501, seasonName: "Test Cup Season 2" });
+  html = (await s.page("/test-cup")).html;
+  let t = text(html);
+  assert.match(html, /<select name="season"[^>]*><option value="501" selected>Test Cup Season 2<\/option><option value="500">Test Cup Season 1<\/option><\/select>/);
+  assert.match(t, /New Oval/);
+  assert.doesNotMatch(t, /Old Oval/);
+  t = text((await s.page("/test-cup?season=500")).html);
+  assert.match(t, /Old Oval/);
+  assert.doesNotMatch(t, /New Oval/);
+  assert.match(text((await s.page("/test-cup?season=999")).html), /New Oval/);          // a season it doesn't have: the newest
+  // the pick carries to the other tabs, and back from them
+  assert.match((await s.page("/test-cup?season=500")).html, /href="\/test-cup\/standings\?season=500"/);
+  assert.match((await s.page("/test-cup/standings?season=500")).html, /class="" href="\/test-cup\?season=500"/);
+  // a race outside every season is listed whichever season is picked
+  await s.addRace({ sub: 3000, date: week(30), track: "Stray Oval", season: 0, seasonName: "" });
+  for (const p of ["/test-cup", "/test-cup?season=500"]) assert.match(text((await s.page(p)).html), /Other races.*Stray Oval/, p);
+  assert.match(text((await s.page("/test-cup")).html), /New Oval/);
+});

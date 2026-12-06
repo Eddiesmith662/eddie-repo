@@ -193,10 +193,15 @@ function homePage(series, recent, user, next = new Map()) {
   return page("VSPEED GLR results", body + LOCAL_JS, { user });
 }
 
-function seriesPage(sr, user) {
-  let body = seriesTabs(sr, "results", [], null, user);
+// The Results tab shows one season at a time, the newest first, with the same season box as Standings (Dec 2026;
+// before, every season was listed down the page). Races run outside every season stay at the bottom whichever season
+// is picked, so they aren't lost.
+function seriesPage(sr, user, url) {
+  const real = sr.seasons.filter(se => se.id), want = url ? Number(url.searchParams.get("season")) : 0;
+  const season = real.find(se => se.id === want) || real[0] || null;
+  let body = seriesTabs(sr, "results", real, season && season.id, user);
   if (!sr.seasons.length) body += `<p class="hint">No races uploaded yet.</p>`;
-  for (const se of sr.seasons) body += `<h2>${esc(se.name)}</h2>` + (!se.id && canEdit(user, sr) ? `<p class="tag">Run outside a season in iRacing, so they don't count in the standings. Open a race and use <b>Add to a season</b> (Manage this race, at the bottom) to count it.</p>` : "") + raceTable(se.events);
+  for (const se of sr.seasons.filter(se => se === season || !se.id)) body += `<h2>${esc(se.name)}</h2>` + (!se.id && canEdit(user, sr) ? `<p class="tag">Run outside a season in iRacing, so they don't count in the standings. Open a race and use <b>Add to a season</b> (Manage this race, at the bottom) to count it.</p>` : "") + raceTable(se.events);
   return page(`${sr.short_name} results`, body, { user });
 }
 
@@ -728,9 +733,9 @@ function directorPage(sr, seasons, user, { provisional = [], protests = [], queu
 
 function seriesTabs(sr, on, seasons, seasonId, user) {
   const q = seasonId && seasonId !== "all" && seasons.length > 1 ? `?season=${seasonId}` : "";
-  const t = (k, label, href) => `<a class="${on === k ? "on" : ""}" href="${BASE}/${esc(sr.slug)}${href}${["results", "drivers", "schedule", "director"].includes(k) ? "" : q}">${label}</a>`;
+  const t = (k, label, href) => `<a class="${on === k ? "on" : ""}" href="${BASE}/${esc(sr.slug)}${href}${["drivers", "schedule", "director"].includes(k) ? "" : q}">${label}</a>`;
   const opts = on === "stats" && seasons.length > 1 ? [...seasons, { id: "all", name: "All seasons" }] : seasons;
-  const pick = !["results", "drivers", "schedule", "director"].includes(on) && opts.length > 1 ? `<form class="season" method="get"><select name="season" onchange="this.form.submit()">${opts.map(se =>
+  const pick = !["drivers", "schedule", "director"].includes(on) && opts.length > 1 ? `<form class="season" method="get"><select name="season" onchange="this.form.submit()">${opts.map(se =>
     `<option value="${se.id}"${se.id === seasonId ? " selected" : ""}>${esc(se.name)}${se.upcoming && seasons.length > 1 ? " (upcoming)" : ""}</option>`).join("")}</select></form>` : "";
   const logo = logoUrl(sr) ? `<img class="shlogo" src="${logoUrl(sr)}" alt="${esc(sr.short_name)} logo">` : "";
   return `<p class="crumb"><a href="${BASE}/">GLR</a></p><div class="shead">${logo}<div><h1>${esc(sr.short_name)}${sr.past ? ` <span class="cls">Past series</span>` : ""}${sr.hidden ? ` <span class="cls">Hidden</span>` : ""}</h1><p class="sub">${esc(sr.name)}${canEdit(user, sr) ? ` · <a href="${BASE}/${esc(sr.slug)}/edit">Edit series</a> · <a href="${BASE}/${esc(sr.slug)}/embed">Embed on a website</a>` : ""}${(sr.directors || []).length ? `<br>Series Director${sr.directors.length > 1 ? "s" : ""}: ${sr.directors.map(esc).join(", ")}` : ""}</p></div></div>
@@ -2880,7 +2885,7 @@ const site = {
         }
         return seriesEditPage(sr, user, "", await queueFor(db, sr.id), "", await dirOpts(db, sr.id));
       }
-      if ((m = path.match(/^\/([a-z0-9-]+)$/))) { const sr = await getSeries(db, m[1]); if (sr) return seriesPage(sr, user); }
+      if ((m = path.match(/^\/([a-z0-9-]+)$/))) { const sr = await getSeries(db, m[1]); if (sr) return seriesPage(sr, user, url); }
       return notFound("Check the link.", user);
     } catch (e) {
       console.error(e);
