@@ -2525,8 +2525,12 @@ const site = {
               await logChange(db, { by: who, seriesId: sr.id, kind: "schedule", summary: `Added to the schedule: ${r.track}, ${day(r.at)}` });
               msg = `Added ${r.track}.`;
             }
+            // Saved: send the browser to a fresh copy of the page, so reloading it can't send the form again.
+            // Gen 4, Dec 6, 2026: the page reloads itself after "Upload results", and each reload added the
+            // race that had been added last (Legacy Texas, a dozen times).
+            return Response.redirect(`${url.origin}${path}?done=${encodeURIComponent(msg)}`, 303);
           } catch (e) { msg = e.message; }
-        }
+        } else if (!api && /^(Added|Removed|Saved) /.test(url.searchParams.get("done") || "")) msg = url.searchParams.get("done").slice(0, 160);
         const rows = await listSchedule(db, sr.id);
         if (api) return json({ ok: true, series: sr.short_name, races: rows.map(r => ({ startsAt: r.starts_at, track: r.track, layout: r.layout, length: r.length, notes: r.notes, subsessionId: r.subsession_id || null })) });
         const w = new Map((await listEvents(db, { series: sr.id })).map(e => [e.subsession_id, e.winners]));

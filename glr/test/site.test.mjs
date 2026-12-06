@@ -350,3 +350,34 @@ test("playoff standings say how many of the round's races are run: 'Round of 8 -
     assert.doesNotMatch(t, /race 2 of 2/, p);
   }
 });
+
+// Gen 4, Dec 6, 2026: the Schedule page was the answer to the "Add race" form, and it reloads itself after
+// "Upload results". Each reload sent the form again, so the race added last was added again with every upload.
+test("saving on the Schedule tab loads a fresh page, so a reload can't add the race again", async () => {
+  const s = makeSite();
+  await s.addRace({ sub: 1, date: week(0) });
+  await s.signIn();
+  const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const r = await s.post("/test-cup/schedule", { date: day(7), time: "20:00", track: "Test Oval" });
+  assert.equal(r.status, 303);                                          // not the page itself: nothing for a reload to send again
+  const after = new URL(r.location);
+  assert.equal(after.pathname, "/test-cup/schedule");
+  for (let i = 0; i < 3; i++) {                                         // the fresh page, reloaded
+    const p = await s.page(after.pathname + after.search);
+    assert.equal(p.status, 200);
+    assert.match(text(p.html), /Added Test Oval\./);
+  }
+  assert.equal((await s.json("/api/series/test-cup/schedule")).races.length, 1);
+  // a pasted season, a change and a removal go the same way
+  assert.equal((await s.post("/test-cup/schedule", { bulk: `${day(14)}, 8:00 PM, Other Oval` })).status, 303);
+  const id = /name="remove" value="(\d+)"/.exec((await s.page("/test-cup/schedule")).html)[1];
+  assert.equal((await s.post("/test-cup/schedule", { edit: id, date: day(8), time: "20:00", track: "Test Oval" })).status, 303);
+  assert.equal((await s.post("/test-cup/schedule", { remove: id })).status, 303);
+  assert.equal((await s.json("/api/series/test-cup/schedule")).races.length, 1);
+  // a mistake still shows on the page, with nothing added
+  const bad = await s.post("/test-cup/schedule", { date: "someday", time: "20:00", track: "Test Oval" });
+  assert.equal(bad.status, 200);
+  assert.match(text(bad.html), /isn(&#39;|')t a date/);
+  // the message in the address can only be one of the page's own
+  assert.doesNotMatch(text((await s.page("/test-cup/schedule?done=" + encodeURIComponent("Send your password to someone"))).html), /Send your password/);
+});
