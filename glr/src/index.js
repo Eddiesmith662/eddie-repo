@@ -1127,8 +1127,8 @@ function rulesSummary(rules, events) {
   const p = rules.points, b = rules.bonus, po = rules.playoffs;
   const bon = [["win", b.win], ["pole", b.pole], ["leading a lap", b.led], ["most laps led", b.mostLed], ["fastest lap", b.fastLap]].filter(x => x[1]).map(([k, v]) => `${num(v)} for ${k}`);
   let h = `<div class="rules"><p><b>Points:</b> ${p.source === "iracing" ? "iRacing's league points for each race." : p.source === "field" ? "One point per car that completed a lap for 1st, one less for each place after, down to 1 for the last of them; a car with 0 laps scores nothing (the more cars, the more 1st is worth)." : `by finishing position: ${p.table.map((v, i) => `P${i + 1} ${v}`).join(", ")}${p.others ? `; every other finisher ${p.others}` : ""}${p.zeroLaps ? "; a car with 0 laps scores nothing" : ""}.`}</p>`;
-  if (bon.length) h += `<p><b>Bonus points:</b> ${bon.join(", ")}.</p>`;
   if (rules.qualifying.length) h += `<p><b>Qualifying points:</b> by starting spot${rules.byClass ? " (in the class, in multi-class races)" : ""}: ${rules.qualifying.map((v, i) => `P${i + 1} ${v}`).join(", ")}.</p>`;
+  if (bon.length) h += `<p><b>Bonus points:</b> ${bon.join(", ")}.</p>`;
   h += `<p><b>Positions:</b> ${rules.byClass ? "by class in multi-class races" : "overall"}. <b>Ties:</b> ${rules.ties === "wins" ? "more wins, then better finishes" : "drivers level on points share the position"}.</p>`;
   if (rules.drops) h += `<p><b>Drop weeks:</b> each driver's ${rules.drops} worst race${rules.drops === 1 ? "" : "s"} ${po.enabled ? "of the regular season " : ""}don't count.</p>`;
   const skipped = events.filter(e => rules.skip.includes(e.subsession_id));
