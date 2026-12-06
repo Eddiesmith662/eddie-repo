@@ -1149,7 +1149,8 @@ function rulesForm(rules, events) {
   const rounds = [...po.rounds]; while (rounds.length < 5) rounds.push({ name: "", races: "", drivers: "", reset: "", bonuses: false, winAdvances: true, missMustWin: true, finale: false });
   return `<form method="post" id="rf">
   <fieldset><legend>Points</legend>
-    <label class="chk"><input type="radio" name="source" value="iracing"${p.source === "iracing" ? " checked" : ""}> iRacing's league points (as set in the iRacing league). Points only arrive with the uploaded iRacing results file: a race sent by the overlay or race control scores 0 for everyone until then.</label>
+    ${p.source === "iracing" ? `<label class="chk"><input type="radio" name="source" value="iracing" checked> iRacing's league points (as set in the iRacing league). Points only arrive with the uploaded iRacing results file: a race sent by the overlay or race control scores 0 for everyone until then.</label>
+    <p class="tag">This choice is only here because this season uses it now. It's no longer offered (Dec 2026): once the season is saved with one of the other two, it can't be picked again.</p>` : ""}
     <label class="chk"><input type="radio" name="source" value="table"${p.source === "table" ? " checked" : ""}> Our own points table</label>
     <label class="chk"><input type="radio" name="source" value="field"${p.source === "field" ? " checked" : ""}> By the size of the field: one point per car that completed a lap for 1st, one less for each place after, down to 1 for the last of them; a car with 0 laps scores nothing (the Warrior way)</label>
     <label for="tbl">Points for 1st, 2nd, 3rd… (commas)</label><input type="text" id="tbl" name="table" value="${esc((p.table.length ? p.table : GLR_TABLE).join(", "))}" style="max-width:100%">${p.table.length ? "" : `
@@ -2765,8 +2766,12 @@ const site = {
               return rulesPage(sr, seasons, season, { rules, own: true, updatedAt: new Date().toISOString() }, rules, events, user, note + ".");
             }
             const keepOut = rules.playoffs.out;               // the form doesn't carry the not-in-the-playoffs list: keep it
+            const was = rules.points.source;
             rules = rulesFromForm(f, events);
             rules.playoffs.out = keepOut;
+            // iRacing's league points is only kept by a season already on it (Dec 2026): a season on its own table
+            // or on field size can't be moved to it, whatever the form sends
+            if (rules.points.source === "iracing" && was !== "iracing") rules.points.source = was;
             const bad = rulesProblems(rules);
             if (bad.length) return rulesPage(sr, seasons, season, info, rules, events, user, "Not saved: " + bad.join(" "));
             await saveRules(db, season.id, rules, `discord:${user.id}:${user.name}`);

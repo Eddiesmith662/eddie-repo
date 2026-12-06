@@ -66,7 +66,8 @@ test("the Director tab: a season on iRacing's points, and races scoring nothing"
   assert.doesNotMatch(page, /scoring 0 points|takes its points from iRacing/);
   assert.match(page, /Nothing waiting/);
   assert.equal((await s.json("/api/standings/test-cup")).groups[0].regular[0].points, 80);        // both races scored from the table
-  assert.match(text((await s.page("/test-cup/rules")).html), /Points only arrive with the uploaded iRacing results file/);
+  // on its own table now: the Rules form no longer offers iRacing's points (Dec 2026)
+  assert.doesNotMatch(text((await s.page("/test-cup/rules")).html), /Points only arrive with the uploaded iRacing results file/);
 });
 
 test("the Director tab: our own table and iRacing's points don't agree, and Leave as it is", async () => {
