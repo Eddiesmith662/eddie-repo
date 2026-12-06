@@ -58,7 +58,7 @@ import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, i
   saveRaceCalls, raceCalls } from "./db.js";
 import { KINDS, AMOUNT, CHANGES_ORDER, decisionText } from "./stewards.js";
 import { resultsPost, standingsPost, teamStandingsPost, penaltyPost, fixPost, decisionPost, penaltyReportPost, enqueue, processQueue, queueFor, retryQueued, discardQueued, isRecent } from "./discord.js";
-import { computeStandings, cleanRules, DEFAULT_RULES, GLR_PLAYOFFS, GLR_TABLE } from "./standings.js";
+import { computeStandings, cleanRules, DEFAULT_RULES, GLR_PLAYOFFS, GLR_TABLE, POINT_PRESETS } from "./standings.js";
 import { pointsHealth } from "./pointscheck.js";
 import { computeStats, leaders, COLUMNS } from "./stats.js";
 import { THEMES, themeOf } from "./themes.js";
@@ -1152,6 +1152,11 @@ function rulesForm(rules, events) {
     ${p.source === "iracing" ? `<label class="chk"><input type="radio" name="source" value="iracing" checked> iRacing's league points (as set in the iRacing league). Points only arrive with the uploaded iRacing results file: a race sent by the overlay or race control scores 0 for everyone until then.</label>
     <p class="tag">This choice is only here because this season uses it now. It's no longer offered (Dec 2026): once the season is saved with one of the other two, it can't be picked again.</p>` : ""}
     <label class="chk"><input type="radio" name="source" value="table"${p.source === "table" ? " checked" : ""}> Our own points table</label>
+    <p style="margin:2px 0 8px 26px">Fill it in with: ${Object.entries(POINT_PRESETS).map(([k, v]) => `<button type="button" class="btn ghost" data-preset="${k}">${esc(v.name)}</button>`).join(" ")} <span class="tag" id="pmsg" style="white-space:normal">Fills in the points table, every other finisher, qualifying points and bonus points below. You can change any of them, and nothing is saved until you press Save.</span></p>
+    <script>{const PS=${JSON.stringify(POINT_PRESETS)};document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{const p=PS[b.dataset.preset],f=document.getElementById('rf'),set=(n,v)=>{f.elements[n].value=v};
+      f.querySelector('input[name=source][value=table]').checked=true;set('table',p.table.join(', '));set('others',p.others);set('qualifying',p.qualifying.join(', '));
+      for(const k of ['win','pole','led','mostLed','fastLap'])set('b_'+k,p.bonus[k]||0);if(p.byClass)f.elements.byClass.checked=true;
+      document.getElementById('pmsg').textContent='Filled in with '+p.name+': points table, every other finisher, qualifying points and bonus points'+(p.byClass?', and standings per class ticked':'')+'. Not saved yet: check them, then press Save.';})}</script>
     <label class="chk"><input type="radio" name="source" value="field"${p.source === "field" ? " checked" : ""}> Warrior Series Points - By the size of the field: one point per car that completed a lap for 1st, one less for each place after, down to 1 for the last of them; a car with 0 laps scores nothing</label>
     <label for="tbl">Points for 1st, 2nd, 3rd… (commas)</label><input type="text" id="tbl" name="table" value="${esc((p.table.length ? p.table : GLR_TABLE).join(", "))}" style="max-width:100%">${p.table.length ? "" : `
     <p class="tag">Filled in with the GLR table (46 for the win, then 42, 41, 40 and one less per place). Change it if this series scores differently. It's used once you pick "Our own points table" and save.</p>`}

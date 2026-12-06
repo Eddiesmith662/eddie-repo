@@ -138,3 +138,24 @@ test("iRacing's league points is only offered to a season already on it; once le
   await s.post("/test-cup/rules", { source: "iracing", count: "1000" });
   assert.equal((await s.json("/api/series/test-cup/points")).source, "field");
 });
+
+test("the Rules form has US Open Wheel, IMSA and NASCAR buttons that fill in our own points table", async () => {
+  const { POINT_PRESETS: P, GLR_TABLE } = await import("../src/standings.js");
+  assert.deepEqual(Object.values(P).map(p => p.name), ["US Open Wheel", "IMSA", "NASCAR"]);
+  assert.deepEqual([P.openwheel.table.slice(0, 11), P.openwheel.table.at(-1), P.openwheel.table.length, P.openwheel.others], [[50, 40, 35, 32, 30, 28, 26, 24, 22, 20, 19], 6, 24, 5]);
+  assert.deepEqual(P.openwheel.bonus, { win: 0, pole: 1, led: 1, mostLed: 2, fastLap: 0 });
+  assert.deepEqual([P.imsa.table.slice(0, 7), P.imsa.table.at(-1), P.imsa.table.length, P.imsa.others], [[350, 320, 300, 280, 260, 250, 240], 10, 30, 10]);
+  assert.deepEqual([P.imsa.qualifying.slice(0, 7), P.imsa.qualifying.at(-1), P.imsa.qualifying.length], [[35, 32, 30, 28, 26, 25, 24], 1, 30]);
+  assert.deepEqual([P.nascar.table, P.nascar.others, P.nascar.bonus], [GLR_TABLE, 0, { win: 0, pole: 1, led: 1, mostLed: 1, fastLap: 0 }]);
+  const s = makeSite();
+  await s.addRace({ sub: 1000, date: new Date(Date.now() - 864e5).toISOString() });
+  await s.signIn();
+  const form = (await s.page("/test-cup/rules")).html;
+  for (const [k, p] of Object.entries(P)) assert.match(form, new RegExp(`<button type="button" class="btn ghost" data-preset="${k}">${p.name}</button>`));
+  // the buttons only fill the form: every box they write to is on it, and what they fill in saves as an ordinary table
+  for (const name of ["table", "others", "qualifying", "b_win", "b_pole", "b_led", "b_mostLed", "b_fastLap", "byClass"]) assert.match(form, new RegExp(`name="${name}"`));
+  const p = P.openwheel;
+  await s.post("/test-cup/rules", { source: "table", table: p.table.join(", "), others: String(p.others), qualifying: "", b_pole: "1", b_led: "1", b_mostLed: "2", count: "1000" });
+  const api = await s.json("/api/series/test-cup/points");
+  assert.deepEqual([api.source, api.table, api.others, api.bonus], ["table", p.table, 5, p.bonus]);
+});

@@ -38,6 +38,20 @@ export const DEFAULT_RULES = {
 // It's only a starting value in the form: nothing is scored with it until someone saves the rules with it.
 export const GLR_TABLE = [46, 42, 41, ...Array.from({ length: 40 }, (_, i) => 40 - i)];
 
+// Named points systems for the Rules form (Dec 2026). Picking one only fills in the form's boxes for "Our own points
+// table": every box can still be changed and nothing is scored with it until the rules are saved. A season doesn't
+// remember the name, only the numbers.
+//   US Open Wheel: what iRacing gives under that name (checked against the Indy Car series' files, Dec 2026)
+//   IMSA: race points and qualifying points per class; the Endurance Cup isn't scored
+//   NASCAR: the GLR table with the bonuses the GLR oval series use
+export const POINT_PRESETS = {
+  openwheel: { name: "US Open Wheel", table: [50, 40, 35, 32, 30, 28, 26, 24, 22, 20, ...Array.from({ length: 14 }, (_, i) => 19 - i)], others: 5,
+    qualifying: [], bonus: { win: 0, pole: 1, led: 1, mostLed: 2, fastLap: 0 } },
+  imsa: { name: "IMSA", table: [350, 320, 300, 280, 260, ...Array.from({ length: 25 }, (_, i) => 250 - 10 * i)], others: 10,
+    qualifying: [35, 32, 30, 28, 26, ...Array.from({ length: 25 }, (_, i) => 25 - i)], bonus: { win: 0, pole: 0, led: 0, mostLed: 0, fastLap: 0 }, byClass: true },
+  nascar: { name: "NASCAR", table: GLR_TABLE, others: 0, qualifying: [], bonus: { win: 0, pole: 1, led: 1, mostLed: 1, fastLap: 0 } },
+};
+
 export const GLR_PLAYOFFS = {
   enabled: true, regularRaces: 10, minStarts: 7, field: 12, seedBonus: [5, 3, 1], winBonus: 3, winIn: true,
   rounds: [
