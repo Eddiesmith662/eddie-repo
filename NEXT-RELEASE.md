@@ -1,4 +1,4 @@
-# Next release: v1.5.57 (draft)
+# Next release: v1.5.58 (draft)
 
 The release notes for the next overlay release, built up as changes land. Producers see the notes in the black window
 when the update is offered (the first 25 lines), so each change gets one short paragraph in plain words: what's
@@ -12,5 +12,3 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
-
-Race control: **Close pits** and **Open pits** buttons on the Session strip, beside Restarts. They send iRacing's own `!pitclose` and `!pitopen`, for closing the pit entrance by hand under green and opening it again, and each press is kept under Calls with who sent it. iRacing doesn't tell the program whether the pits are open, so the page doesn't show it.
