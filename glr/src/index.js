@@ -980,7 +980,7 @@ async function raceScore(db, ev) {
   const points = {};
   for (const g of st.groups) for (const r of g.races) Object.assign(points, r.points);
   const how = rules.points.source === "iracing" ? "iRacing's league points" : rules.points.source === "field" ? "points by the size of the field" : "the series' points table";
-  return { points, note: `Pts: this series' points for the race (${how}${Object.values(rules.bonus).some(Boolean) ? " plus bonuses" : ""}${adj.length ? ", after penalties" : ""}).` };
+  return { points, note: `Pts: this series' points for the race (${how}${Object.values(rules.bonus).some(Boolean) ? " plus bonuses" : ""}${rules.qualifying.length ? " plus qualifying points" : ""}${adj.length ? ", after penalties" : ""}).` };
 }
 
 const num = v => (v > 0 ? `+${v}` : `${v}`);
@@ -1128,6 +1128,7 @@ function rulesSummary(rules, events) {
   const bon = [["win", b.win], ["pole", b.pole], ["leading a lap", b.led], ["most laps led", b.mostLed], ["fastest lap", b.fastLap]].filter(x => x[1]).map(([k, v]) => `${num(v)} for ${k}`);
   let h = `<div class="rules"><p><b>Points:</b> ${p.source === "iracing" ? "iRacing's league points for each race." : p.source === "field" ? "One point per car that completed a lap for 1st, one less for each place after, down to 1 for the last of them; a car with 0 laps scores nothing (the more cars, the more 1st is worth)." : `by finishing position: ${p.table.map((v, i) => `P${i + 1} ${v}`).join(", ")}${p.others ? `; every other finisher ${p.others}` : ""}${p.zeroLaps ? "; a car with 0 laps scores nothing" : ""}.`}</p>`;
   if (bon.length) h += `<p><b>Bonus points:</b> ${bon.join(", ")}.</p>`;
+  if (rules.qualifying.length) h += `<p><b>Qualifying points:</b> by starting spot${rules.byClass ? " (in the class, in multi-class races)" : ""}: ${rules.qualifying.map((v, i) => `P${i + 1} ${v}`).join(", ")}.</p>`;
   h += `<p><b>Positions:</b> ${rules.byClass ? "by class in multi-class races" : "overall"}. <b>Ties:</b> ${rules.ties === "wins" ? "more wins, then better finishes" : "drivers level on points share the position"}.</p>`;
   if (rules.drops) h += `<p><b>Drop weeks:</b> each driver's ${rules.drops} worst race${rules.drops === 1 ? "" : "s"} ${po.enabled ? "of the regular season " : ""}don't count.</p>`;
   const skipped = events.filter(e => rules.skip.includes(e.subsession_id));
@@ -1158,7 +1159,9 @@ function rulesForm(rules, events) {
     <p class="tag">With our own table, every race is scored as soon as its results arrive, from the overlay, race control or an uploaded file. The overlay reads this table for its live points.</p>
   </fieldset>
   <fieldset><legend>Bonus points (each race)</legend><div class="grid">${n("b_win", b.win, "Win")}${n("b_pole", b.pole, "Pole (best start)")}${n("b_led", b.led, "Led a lap")}${n("b_mostLed", b.mostLed, "Most laps led")}${n("b_fastLap", b.fastLap, "Fastest lap")}</div>
-    <p class="tag">If iRacing's league points already include bonuses, leave these at 0.</p></fieldset>
+    <p class="tag">If iRacing's league points already include bonuses, leave these at 0.</p>
+    <label for="qtbl">Qualifying points for starting 1st, 2nd, 3rd… (commas; leave empty for none)</label><input type="text" id="qtbl" name="qualifying" value="${esc(rules.qualifying.join(", "))}" style="max-width:100%">
+    <p class="tag">Added to each race by where the car started (in its class, in a multi-class race), on top of the Pole bonus if both are set. IMSA's scale: 35, 32, 30, 28, 26, 25, then one less per place.</p></fieldset>
   <fieldset><legend>Season</legend><div class="grid">${n("drops", rules.drops, "Drop worst races")}</div>
     <label class="chk"><input type="checkbox" name="byClass"${rules.byClass ? " checked" : ""}> Multi-class races: standings per class</label>
     <label for="ties">Ties</label><select id="ties" name="ties"><option value="share"${rules.ties === "share" ? " selected" : ""}>Share the position</option><option value="wins"${rules.ties === "wins" ? " selected" : ""}>More wins, then better finishes</option></select>
@@ -1197,6 +1200,7 @@ function rulesFromForm(f, events) {
   return cleanRules({
     points: { source: f.get("source"), table: list(f.get("table")), others: f.get("others"), zeroLaps: !!f.get("zero_laps") },
     bonus: { win: f.get("b_win"), pole: f.get("b_pole"), led: f.get("b_led"), mostLed: f.get("b_mostLed"), fastLap: f.get("b_fastLap") },
+    qualifying: list(f.get("qualifying")),
     drops: f.get("drops"), byClass: !!f.get("byClass"), ties: f.get("ties"),
     skip: events.filter(e => !counted.has(e.subsession_id)).map(e => e.subsession_id),
     playoffs: { enabled: !!f.get("po"), regularRaces: f.get("regularRaces"), minStarts: f.get("minStarts"), field: f.get("field"),
@@ -2640,7 +2644,7 @@ const site = {
         const season = pickSeason(await seasonsOf(db, sr.id), url);
         const rules = cleanRules((season && (await getRules(db, season.id, sr.id)).rules) || DEFAULT_RULES), po = rules.playoffs;
         return json({ ok: true, series: sr.short_name, season: season && { id: season.id, name: season.name },
-          source: rules.points.source, table: rules.points.table, others: rules.points.others, zeroLaps: rules.points.zeroLaps, bonus: rules.bonus,
+          source: rules.points.source, table: rules.points.table, others: rules.points.others, zeroLaps: rules.points.zeroLaps, bonus: rules.bonus, qualifying: rules.qualifying,
           // for the overlay's live points and playoff cut line (Nov 2026). Not playoffs.out: it names drivers.
           drops: rules.drops, byClass: rules.byClass, ties: rules.ties,
           playoffs: { enabled: po.enabled, field: po.field, regularRaces: po.regularRaces, minStarts: po.minStarts, winIn: po.winIn, seedBonus: po.seedBonus, winBonus: po.winBonus,

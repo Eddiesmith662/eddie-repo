@@ -75,3 +75,42 @@ test("the Rules form starts our own points table with the GLR table, and keeps a
   assert.ok(html.includes(`name="table" value="50, 40, 30"`));
   assert.doesNotMatch(text(html), /Filled in with the GLR table/);
 });
+
+test("qualifying points go by starting spot, within the class in a multi-class race", () => {
+  const row = (id, name, cls, fin, start, more = {}) => ({ cust_id: id, name, car_class: cls, finish_pos: fin, start_pos: start, laps: 50, laps_led: 0, ...more });
+  const rows = [row(1, "A", "GTP", 1, 3), row(2, "B", "GTP", 2, 1), row(3, "C", "GTD", 3, 5), row(4, "D", "GTD", 4, 4),
+    row(5, "E", "GTD", 5, 6, { dq: true }), row(6, "F", "GTD", 6, 0)];
+  const ev = { subsession_id: 1, start_time: "2026-12-06T01:00:00Z", results: rows };
+  const rules = { points: { source: "table", table: [350, 320, 300, 280] }, qualifying: [35, 32], bonus: { pole: 5 } };
+  const st = computeStandings(rules, [ev]);
+  const pts = Object.fromEntries(st.groups.flatMap(g => g.regular.map(x => [x.name, x.points])));
+  // GTP: B started ahead of A. GTD: D started ahead of C; E started 3rd in class (past the list) and is disqualified;
+  // F has no starting spot (a car that joined late), so no qualifying points
+  assert.deepEqual(pts, { A: 350 + 32, B: 320 + 35 + 5, C: 350 + 32, D: 320 + 35 + 5, E: 0, F: 280 });
+  const gtp = st.groups.find(g => g.carClass === "GTP").races[0].points;
+  assert.deepEqual(gtp[2].bonusReasons, ["+5 Pole", "+35 Qualifying (started 1st)"]);
+  assert.deepEqual(gtp[1].bonusReasons, ["+32 Qualifying (started 2nd)"]);
+  // overall standings: one starting order for everyone
+  const all = Object.fromEntries(computeStandings({ ...rules, byClass: false }, [ev]).groups[0].regular.map(x => [x.name, x.points]));
+  assert.deepEqual(all, { A: 350 + 32, B: 320 + 35 + 5, C: 300, D: 280, E: 0, F: 0 });
+  // no list: nothing changes
+  assert.equal(computeStandings({ points: rules.points }, [ev]).groups[0].regular.find(x => x.name === "B").points, 320);
+});
+
+test("the Rules form saves qualifying points; the Rules tab, the race's page and the overlay's address show them", async () => {
+  const s = makeSite();
+  await s.addRace({ sub: 1000, date: new Date(Date.now() - 864e5).toISOString(), order: [0, 1, 2], start: [1, 0, 2] });
+  await s.signIn();
+  assert.deepEqual((await s.json("/api/series/test-cup/points")).qualifying, []);
+  assert.doesNotMatch(text((await s.page("/test-cup/rules")).html), /Qualifying points: by starting spot/);
+  await s.post("/test-cup/rules", { source: "table", table: "350, 320, 300", others: "10", qualifying: "35, 32", count: "1000" });
+  assert.deepEqual((await s.json("/api/series/test-cup/points")).qualifying, [35, 32]);
+  const rules = (await s.page("/test-cup/rules")).html;
+  assert.match(text(rules), /Qualifying points: by starting spot: P1 35, P2 32\./);
+  assert.match(rules, /name="qualifying" value="35, 32"/);
+  const race = text((await s.page("/results/1000")).html);
+  assert.match(race, /\+35 Qualifying \(started 1st\)/);
+  assert.match(race, /plus qualifying points/);
+  const std = text((await s.page("/test-cup/standings")).html);
+  assert.match(std, /Racer A.*382/);       // won from 2nd on the grid: 350 + 32
+});

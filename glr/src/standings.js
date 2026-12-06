@@ -7,6 +7,9 @@
  *            "field" (the Warrior series' way): 1st scores one point per car that completed a lap, one less per place,
  *            so the last of them scores 1; a car with 0 laps scores nothing (and doesn't count for its team)
  *   bonus:   { win, pole, led, mostLed, fastLap }        added to every race (pole = best starting spot)
+ *   qualifying: [35, 32, 30, ...]                        points for starting 1st, 2nd, 3rd... (in the class, when standings are
+ *                                                        per class); added to every race like a bonus. The IMSA way (Dec 2026).
+ *                                                        It goes by where the car started, the same as the pole bonus.
  *   drops:   0                                           worst races left out of the regular season total
  *   byClass: true                                        multi-class seasons get standings per class
  *   ties:    "share" | "wins"                            equal points share a place, or more wins (then better finishes) first
@@ -25,7 +28,7 @@
 
 export const DEFAULT_RULES = {
   points: { source: "iracing", table: [], others: 0, zeroLaps: false },
-  bonus: { win: 0, pole: 0, led: 0, mostLed: 0, fastLap: 0 },
+  bonus: { win: 0, pole: 0, led: 0, mostLed: 0, fastLap: 0 }, qualifying: [],
   drops: 0, byClass: true, ties: "share", skip: [],
   playoffs: { enabled: false, regularRaces: 10, minStarts: 0, field: 12, seedBonus: [], winBonus: 0, winIn: true, out: [], rounds: [] },
 };
@@ -44,6 +47,7 @@ export const GLR_PLAYOFFS = {
   ],
 };
 
+const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
 const int = (v, d = 0) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? n : d; };
 
 // fill in anything missing and clamp numbers, so a half-filled form can't break the standings
@@ -53,6 +57,7 @@ export function cleanRules(r) {
   return {
     points: { source: ["table", "field"].includes(p.source) ? p.source : "iracing", table: (Array.isArray(p.table) ? p.table : []).map(x => int(x)).slice(0, 100), others: int(p.others), zeroLaps: !!p.zeroLaps },
     bonus: { win: int(b.win), pole: int(b.pole), led: int(b.led), mostLed: int(b.mostLed), fastLap: int(b.fastLap) },
+    qualifying: (Array.isArray(r.qualifying) ? r.qualifying : []).map(x => int(x)).slice(0, 100),
     drops: Math.max(0, int(r.drops)), byClass: r.byClass !== false, ties: r.ties === "wins" ? "wins" : "share",
     skip: (Array.isArray(r.skip) ? r.skip : []).map(x => int(x)).filter(Boolean),
     playoffs: {
@@ -80,6 +85,8 @@ function scoreRaces(rules, events, adj, inClass, cls) {
     const most = Math.max(...rows.map(r => r.laps_led || 0));
     const fast = Math.min(...rows.map(r => r.best_lap_ms || Infinity));
     const by = new Map();
+    // qualifying points: the starting order of these cars (the class's own order in a multi-class race)
+    const grid = rules.qualifying.length ? rows.filter(r => r.start_pos).sort((a, b) => a.start_pos - b.start_pos) : [];
     const ran = rows.filter(r => (r.laps || 0) > 0);       // "field" points: the cars that completed at least a lap
     rows.forEach((r, i) => {
       const pos = inClass ? i + 1 : r.finish_pos || i + 1;
@@ -88,7 +95,8 @@ function scoreRaces(rules, events, adj, inClass, cls) {
       const base = r.dq ? 0 : rules.points.source === "iracing" ? int(r.league_points)
         : rules.points.source === "field" ? ((r.laps || 0) > 0 ? ran.length - ran.indexOf(r) : 0)
         : rules.points.zeroLaps && !((r.laps || 0) > 0) ? 0 : (rules.points.table[pos - 1] ?? rules.points.others);
-      const why = r.dq ? [] : [[pos === 1, B.win, "Win"], [r.start_pos && r.start_pos === pole, B.pole, "Pole"], [(r.laps_led || 0) > 0, B.led, "Led a lap"],
+      const why = r.dq ? [] : [[pos === 1, B.win, "Win"], [r.start_pos && r.start_pos === pole, B.pole, "Pole"],
+        [grid.includes(r), rules.qualifying[grid.indexOf(r)] || 0, `Qualifying (started ${nth(grid.indexOf(r) + 1)})`], [(r.laps_led || 0) > 0, B.led, "Led a lap"],
         [most > 0 && r.laps_led === most, B.mostLed, "Most laps led"], [r.best_lap_ms && r.best_lap_ms === fast, B.fastLap, "Fastest lap"]].filter(([on, v]) => on && v);
       const bonus = why.reduce((s, [, v]) => s + v, 0);
       const pen = adj.filter(a => a.subsession_id === ev.subsession_id && a.cust_id === r.cust_id);
