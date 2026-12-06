@@ -91,6 +91,9 @@ const SCHEMA = [
   // an admin turned a person's overlay access off: wins over their Discord roles until it's lifted
   `CREATE TABLE IF NOT EXISTS help_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, discord_id TEXT NOT NULL, name TEXT, question TEXT NOT NULL, answer TEXT)`,
   `CREATE INDEX IF NOT EXISTS help_log_who ON help_log (discord_id, at)`,
+  // schedule pictures sent to be read (Schedule tab): who and when, for the daily limit. The picture itself isn't kept.
+  `CREATE TABLE IF NOT EXISTS picture_reads (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, discord_id TEXT NOT NULL, series_id INTEGER, races INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS picture_reads_who ON picture_reads (discord_id, at)`,
   `CREATE TABLE IF NOT EXISTS announcer_shows (discord_id TEXT PRIMARY KEY, show TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
   // a series' uploaded logo (base64), shown instead of the built-in one
   `CREATE TABLE IF NOT EXISTS series_logos (series_id INTEGER PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL)`,
@@ -1275,6 +1278,15 @@ export async function logHelp(db, { id, name, question, answer }) {
 export async function helpToday(db, id, now = Date.now()) {
   const day = new Date(now).toISOString().slice(0, 10);
   return (await db.prepare(`SELECT COUNT(*) AS n FROM help_log WHERE discord_id = ? AND at >= ?`).bind(id, day).first()).n;
+}
+// schedule pictures read from the Schedule tab: one row per picture sent to Claude, and how many this person sent today (UTC)
+export async function logPicture(db, { id, seriesId, races }) {
+  await db.prepare(`INSERT INTO picture_reads (at, discord_id, series_id, races) VALUES (?, ?, ?, ?)`).bind(new Date().toISOString(), id, seriesId, races || 0).run();
+}
+export async function picturesToday(db, id, now = Date.now()) {
+  await ensureSchema(db);
+  const day = new Date(now).toISOString().slice(0, 10);
+  return (await db.prepare(`SELECT COUNT(*) AS n FROM picture_reads WHERE discord_id = ? AND at >= ?`).bind(id, day).first()).n;
 }
 export async function listHelp(db, limit = 200) {
   return (await db.prepare(`SELECT * FROM help_log ORDER BY id DESC LIMIT ?`).bind(limit).all()).results;

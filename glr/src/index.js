@@ -44,6 +44,7 @@
  */
 import { latestRelease } from "./release.js";
 import { systemPrompt, cleanTurns, askClaude, HELP_PER_DAY } from "./help.js";
+import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } from "./schedule-picture.js";
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
@@ -52,7 +53,7 @@ import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, i
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
   seriesEvents, allSeriesEvents, listRoster, addRoster, removeRoster, listSchedule, upcoming, addSchedule, addScheduleLines, deleteSchedule,
-  scheduleEntry, linkScheduleTo, getSetting, setSetting, editSchedule,
+  scheduleEntry, linkScheduleTo, getSetting, setSetting, editSchedule, logPicture, picturesToday,
   linkDriver, unlinkDriver, setLink, linkedAccount, listAccounts, listClaims, decideClaim, getTeams, saveTeams, setSeriesTeams, listBlocks, setBlock, missedResults, announcerShow, addSeries, setSeriesHidden, setLogo, getLogo, logHelp, helpToday, listHelp, setEventSeason, saveProfile, PROFILE_FIELDS, driversForMatching, directorOf, listDirectors, setDirector, accountRoles, searchDrivers, normName, decisionsFor, fileProtest, listProtests, getProtest, setProtestStatus, listDecisions, addDecision, editDecision, deleteDecision,
   saveRaceCalls, raceCalls } from "./db.js";
 import { KINDS, AMOUNT, CHANGES_ORDER, decisionText } from "./stewards.js";
@@ -744,7 +745,7 @@ const rows=[...t.querySelectorAll('tr')].slice(1),v=r=>{const c=r.children[i],d=
 rows.sort((a,b)=>{const x=v(a),y=v(b);if(x===null)return 1;if(y===null)return -1;return (x<y?-1:x>y?1:0)*(asc?1:-1);});rows.forEach(r=>t.appendChild(r));});});
 document.querySelectorAll('input.search').forEach(s=>s.oninput=()=>{const q=s.value.trim().toLowerCase();document.querySelectorAll(s.dataset.rows).forEach(r=>r.hidden=q&&!r.textContent.toLowerCase().includes(q));});</script>`;
 
-function schedulePage(sr, rows, winners, user, msg = "", upName = "") {
+function schedulePage(sr, rows, winners, user, msg = "", upName = "", reader = false) {
   let body = seriesTabs(sr, "schedule", [], null, user);
   const edit = canEdit(user, sr), now = Date.now() - 4 * 3600e3;
   if (msg) body += `<div class="msg ${/^(Added|Removed|Saved)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
@@ -795,7 +796,15 @@ function schedulePage(sr, rows, winners, user, msg = "", upName = "") {
       <textarea id="bulk" name="bulk" rows="6" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit"
         placeholder="2026-11-10, 8:00 PM, Kansas Speedway - Oval, 100 laps or 115 min&#10;11/17/2026, 8:00 PM, Martinsville Speedway, 200 laps, Short track night&#10;2026-11-24, Phoenix Raceway, Playoffs: Round of 12"></textarea>
       <p class="tag">The time can be left out (8:00 PM Eastern). Write a layout after the track with a dash (Daytona - Road Course); lengths like "100 laps" or "115 min" are picked out by themselves. When a race's results are uploaded they join up with its date here.</p>
-      <p><button class="btn">Add these races</button></p></form>`;
+      <p><button class="btn">Add these races</button>${reader ? `<label class="up" title="The season's schedule graphic (PNG or JPG). The races it shows are put in the box above for you to check.">Read a schedule picture<input type="file" accept="image/png,image/jpeg,image/webp" id="pic" hidden></label><span class="ups" id="pics"></span>` : ""}</p></form>`;
+  // the schedule graphic, read into the box above (Dec 2026). Nothing is added until "Add these races" is pressed.
+  if (edit && reader) body += `<script>(()=>{const i=document.getElementById('pic'),s=document.getElementById('pics'),b=document.getElementById('bulk');
+  i.onchange=async()=>{const f=i.files[0];if(!f)return;const fd=new FormData();fd.append('file',f);s.className='ups';s.textContent=' Reading the picture… this takes a few seconds';
+  try{const j=await(await fetch('${BASE}/${esc(sr.slug)}/schedule/picture',{method:'POST',body:fd})).json();
+    if(!j.ok){s.textContent=' '+j.error;s.className='ups bad';}
+    else{b.value=(b.value.trim()?b.value.trim()+'\\n':'')+j.lines;b.rows=Math.max(6,b.value.split('\\n').length+1);b.focus();
+      s.textContent=' Read '+j.races+' race'+(j.races===1?'':'s')+'. Check every date, time and track above, then press Add these races.';}
+  }catch(e){s.textContent=' The picture could not be sent. Check your connection.';s.className='ups bad';}i.value='';};})();</script>`;
   if (edit) body += `<script>document.querySelectorAll('input[data-sched]').forEach(i=>i.onchange=async()=>{const f=i.files[0];if(!f)return;
   const s=i.closest('td').querySelector('.ups'),fd=new FormData();fd.append('file',f);fd.append('schedule',i.dataset.sched);s.textContent=' Uploading…';
   try{const j=await(await fetch('${BASE}/api/upload',{method:'POST',body:fd})).json();
@@ -2500,6 +2509,27 @@ const site = {
       if (path === `${BASE}/schedule`) { const off = new Set((await listSeries(db)).filter(x => !shown(x, user)).map(x => x.id));
         return leagueSchedulePage((await upcoming(db)).filter(r => !off.has(r.series_id)), user); }
       if (path === `${BASE}/api/schedule`) return json({ ok: true, races: (await upcoming(db)).filter(r => !hiddenIds.has(r.series_id)).map(r => ({ series: r.short_name, slug: r.slug, startsAt: r.starts_at, track: r.track, notes: r.notes })) });
+      // a season's schedule picture, read into lines for the Schedule tab's paste box (schedule-picture.js). Adds nothing itself.
+      if ((m = path.match(/^\/([a-z0-9-]+)\/schedule\/picture$/))) {
+        const sr = await getSeries(db, m[1]);
+        if (!sr) return json({ ok: false, error: "No such series" }, 404);
+        if (request.method !== "POST") return json({ ok: false, error: "Use POST." }, 405);
+        if (!user) return json({ ok: false, error: "Sign in again." }, 401);
+        if (!canEdit(user, sr) || !sameOrigin(request, url)) return json({ ok: false, error: "You can't change this series." }, 403);
+        if (!env.ANTHROPIC_API_KEY) return json({ ok: false, error: "The picture reader isn't set up. Type the races in." }, 503);
+        const form = await request.formData().catch(() => null), file = form && form.get("file");
+        if (!file || typeof file === "string") return json({ ok: false, error: "No picture was sent." }, 400);
+        if (file.size > PICTURE_MAX_BYTES) return json({ ok: false, error: "That picture is too big (5 MB at most). Save a smaller copy, or type the races in." }, 400);
+        const bytes = new Uint8Array(await file.arrayBuffer()), type = pictureType(bytes);
+        if (!type) return json({ ok: false, error: "That isn't a picture the reader takes. Use a PNG or JPG." }, 400);
+        const used = await picturesToday(db, user.id);
+        if (used >= PICTURE_PER_DAY) return json({ ok: false, error: `That's today's ${PICTURE_PER_DAY} pictures. Type the races in, or try again tomorrow.` }, 429);
+        let lines = [], err = "";
+        try { lines = await readSchedulePicture(env, bytes, type); } catch (e) { err = e.message; }
+        await logPicture(db, { id: user.id, seriesId: sr.id, races: lines.length });
+        if (err) return json({ ok: false, error: err }, 502);
+        return json({ ok: true, races: lines.length, lines: lines.join("\n") });
+      }
       if ((m = path.match(/^\/(?:api\/series\/)?([a-z0-9-]+)\/schedule$/))) {
         const sr = await getSeries(db, m[1]), api = path.startsWith(`${BASE}/api/`);
         if (!sr) return api ? json({ ok: false, error: "No such series" }, 404) : notFound("No series at that address.", user);
@@ -2534,7 +2564,7 @@ const site = {
         const rows = await listSchedule(db, sr.id);
         if (api) return json({ ok: true, series: sr.short_name, races: rows.map(r => ({ startsAt: r.starts_at, track: r.track, layout: r.layout, length: r.length, notes: r.notes, subsessionId: r.subsession_id || null })) });
         const w = new Map((await listEvents(db, { series: sr.id })).map(e => [e.subsession_id, e.winners]));
-        return schedulePage(sr, rows, w, user, msg, ((await upcomingSeason(db, sr.id)) || {}).name || "");
+        return schedulePage(sr, rows, w, user, msg, ((await upcomingSeason(db, sr.id)) || {}).name || "", !!env.ANTHROPIC_API_KEY);
       }
       if ((m = path.match(/^\/([a-z0-9-]+)\/widget\/(standings|teams|schedule|results)$/))) {
         const sr = await getSeries(db, m[1]);
