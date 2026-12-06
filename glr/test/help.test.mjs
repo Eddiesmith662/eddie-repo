@@ -41,7 +41,7 @@ test("directors, race control and admins see Help; drivers, producers and visito
   const s = await setup();
   await s.signIn(director);
   assert.match((await s.page("/")).html, /id="hc-open"/);
-  assert.match((await s.page("/")).html, /<b>?</b> Ask AI Eddie</button>/);              // the button's label (Dec 2026; it said Help)
+  assert.match((await s.page("/")).html, /<b>\?<\/b> Ask AI Eddie<\/button>/);              // the button's label (Dec 2026; it said Help)
   assert.equal((await s.page("/help")).status, 200);
   await s.signIn(ADMIN);
   assert.match((await s.page("/")).html, /id="hc-open"/);
