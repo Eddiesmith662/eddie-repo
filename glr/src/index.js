@@ -1623,8 +1623,8 @@ const HELP_JS = `  const chat=document.getElementById('chat'),q=document.getElem
 `;
 // the Help bubble in the bottom-right corner of every page, for directors, race control and admins: opens a small chat panel
 function helpWidget(user) {
-  return `<button type="button" id="hc-open" class="hc-open" aria-expanded="false" aria-controls="hc-panel" title="Ask how to do something on GLR HUB"><b>?</b> Help</button>
-<section id="hc-panel" class="hc-panel" hidden aria-label="Help chat"><div class="hc-top"><b>Help</b><span class="tag">Answers from the site's guides. It can't see or change anything, and it can be wrong.</span><button type="button" class="link" id="hc-close" aria-label="Close help">×</button></div>
+  return `<button type="button" id="hc-open" class="hc-open" aria-expanded="false" aria-controls="hc-panel" title="Ask how to do something on GLR HUB"><b>?</b> Ask AI Eddie</button>
+<section id="hc-panel" class="hc-panel" hidden aria-label="Help chat"><div class="hc-top"><b>Ask AI Eddie</b><span class="tag">Answers from the site's guides. It can't see or change anything, and it can be wrong.</span><button type="button" class="link" id="hc-close" aria-label="Close help">×</button></div>
 <div id="chat" class="help" aria-live="polite"><div class="m a">Ask how to do something on GLR HUB, like "How do I make a race official?"</div></div>
 <form id="ask" class="helpask"><textarea id="q" rows="2" maxlength="2000" placeholder="Type your question" required></textarea>
 <div class="hc-row"><button class="btn" id="go">Ask</button><button type="button" class="link" id="clear">Start over</button><span class="tag" id="left"></span>${user.overlord ? `<a class="tag" href="${BASE}/help/log">What people asked</a>` : ""}</div></form></section>
@@ -1887,7 +1887,7 @@ async function helpRoute(request, env, db, url, path, user) {
 }
 
 function helpPage(user, left) {
-  const body = `<h1>Help</h1><p class="sub">Ask how to do something on GLR HUB, like "How do I make a race official?" or "Why are my standings wrong?". The helper knows the site's guides. It can't see your series' data or change anything, and it can be wrong: if something doesn't look right, ask an Admin in the GLR Discord.</p>
+  const body = `<h1>Ask AI Eddie</h1><p class="sub">Ask how to do something on GLR HUB, like "How do I make a race official?" or "Why are my standings wrong?". The helper knows the site's guides. It can't see your series' data or change anything, and it can be wrong: if something doesn't look right, ask an Admin in the GLR Discord.</p>
   <div id="chat" class="help" aria-live="polite"></div>
   <form id="ask" class="helpask"><textarea id="q" rows="3" maxlength="2000" placeholder="Type your question" required></textarea>
   <p><button class="btn" id="go">Ask</button> <button type="button" class="link" id="clear">Start over</button> <span class="tag" id="left">${left > 0 ? `${left} questions left today` : "No questions left today"}</span>${user.overlord ? ` · <a href="${BASE}/help/log">What people asked</a>` : ""}</p></form>
