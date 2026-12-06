@@ -108,6 +108,7 @@ test("the Rules form saves qualifying points; the Rules tab, the race's page and
   const rules = (await s.page("/test-cup/rules")).html;
   assert.match(text(rules), /Qualifying points: by starting spot: P1 35, P2 32\./);
   assert.match(rules, /name="qualifying" value="35, 32"/);
+  assert.ok(rules.indexOf('name="qualifying"') < rules.indexOf("Bonus points (each race)"), "the box is in the Points section");
   const race = text((await s.page("/results/1000")).html);
   assert.match(race, /\+35 Qualifying \(started 1st\)/);
   assert.match(race, /plus qualifying points/);

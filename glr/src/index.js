@@ -1157,11 +1157,11 @@ function rulesForm(rules, events) {
     <div class="grid">${n("others", p.others, "Every other finisher")}</div>
     <label class="chk"><input type="checkbox" name="zero_laps"${p.zeroLaps ? " checked" : ""}> A car with 0 laps scores nothing (as iRacing does: a car that never started)</label>
     <p class="tag">With our own table, every race is scored as soon as its results arrive, from the overlay, race control or an uploaded file. The overlay reads this table for its live points.</p>
+    <label for="qtbl">Qualifying points for starting 1st, 2nd, 3rd… (commas; leave empty for none)</label><input type="text" id="qtbl" name="qualifying" value="${esc(rules.qualifying.join(", "))}" style="max-width:100%">
+    <p class="tag">Added to each race by where the car started (in its class, in a multi-class race), with any of the three choices above, and on top of the Pole bonus if both are set. IMSA's scale: 35, 32, 30, 28, 26, 25, then one less per place.</p>
   </fieldset>
   <fieldset><legend>Bonus points (each race)</legend><div class="grid">${n("b_win", b.win, "Win")}${n("b_pole", b.pole, "Pole (best start)")}${n("b_led", b.led, "Led a lap")}${n("b_mostLed", b.mostLed, "Most laps led")}${n("b_fastLap", b.fastLap, "Fastest lap")}</div>
-    <p class="tag">If iRacing's league points already include bonuses, leave these at 0.</p>
-    <label for="qtbl">Qualifying points for starting 1st, 2nd, 3rd… (commas; leave empty for none)</label><input type="text" id="qtbl" name="qualifying" value="${esc(rules.qualifying.join(", "))}" style="max-width:100%">
-    <p class="tag">Added to each race by where the car started (in its class, in a multi-class race), on top of the Pole bonus if both are set. IMSA's scale: 35, 32, 30, 28, 26, 25, then one less per place.</p></fieldset>
+    <p class="tag">If iRacing's league points already include bonuses, leave these at 0.</p></fieldset>
   <fieldset><legend>Season</legend><div class="grid">${n("drops", rules.drops, "Drop worst races")}</div>
     <label class="chk"><input type="checkbox" name="byClass"${rules.byClass ? " checked" : ""}> Multi-class races: standings per class</label>
     <label for="ties">Ties</label><select id="ties" name="ties"><option value="share"${rules.ties === "share" ? " selected" : ""}>Share the position</option><option value="wins"${rules.ties === "wins" ? " selected" : ""}>More wins, then better finishes</option></select>
