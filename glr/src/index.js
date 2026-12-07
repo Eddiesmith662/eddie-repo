@@ -985,8 +985,8 @@ async function raceScore(db, ev) {
   const st = computeStandings(rules, [{ subsession_id: ev.subsession_id, start_time: ev.start_time, track: ev.track, results: ev.sessions.race }], adj, { noPrev: true });
   const points = {};
   for (const g of st.groups) for (const r of g.races) Object.assign(points, r.points);
-  const how = rules.points.source === "iracing" ? "iRacing's league points" : rules.points.source === "field" ? "points by the size of the field" : "the series' points table";
-  return { points, note: `Pts: this series' points for the race (${how}${Object.values(rules.bonus).some(Boolean) ? " plus bonuses" : ""}${rules.qualifying.length ? " plus qualifying points" : ""}${adj.length ? ", after penalties" : ""}).` };
+  // the line under the race table: only the parts this season's rules have (bonuses, qualifying points) are named
+  return { points, note: `Pts: the driver's race points${Object.values(rules.bonus).some(Boolean) ? " + bonus points" : ""}${rules.qualifying.length ? " + qualifying points" : ""}${adj.length ? ", after penalties" : ""}` };
 }
 
 const num = v => (v > 0 ? `+${v}` : `${v}`);

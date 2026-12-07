@@ -111,9 +111,12 @@ test("the Rules form saves qualifying points; the Rules tab, the race's page and
   assert.ok(rules.indexOf('name="qualifying"') < rules.indexOf("Bonus points (each race)"), "the box is in the Points section");
   const race = text((await s.page("/results/1000")).html);
   assert.match(race, /\+35 Qualifying \(started 1st\)/);
-  assert.match(race, /plus qualifying points/);
+  assert.match(race, /Pts: the driver's race points \+ qualifying points/);
   const std = text((await s.page("/test-cup/standings")).html);
   assert.match(std, /Racer A.*382/);       // won from 2nd on the grid: 350 + 32
+  // with a bonus and no qualifying points, the line names only the bonus
+  await s.post("/test-cup/rules", { source: "table", table: "350, 320, 300", others: "10", b_led: "1", count: "1000" });
+  assert.match(text((await s.page("/results/1000")).html), /Pts: the driver's race points \+ bonus points(?! \+)/);
 });
 
 test("iRacing's league points is only offered to a season already on it; once left, it can't be picked again", async () => {
