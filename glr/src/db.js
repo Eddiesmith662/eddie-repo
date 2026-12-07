@@ -551,6 +551,52 @@ export async function retireSeries(db, id) {
 }
 
 /*
+ * Deleting a series (Dec 2026): the site owner only, from Edit series, for a series that shouldn't be on the site
+ * at all (added by mistake, a test). Everything that belongs to it goes: seasons, races and their results, rules,
+ * schedule, teams, penalties, protests, decisions, signups, roster, directors, logo and waiting Discord posts.
+ * Drivers left with no races go too, as when a race is removed. History (the changes table) is kept: it's the
+ * record of what was there and who deleted it. It can't be undone from the site.
+ */
+export async function seriesSize(db, id) {
+  await ensureSchema(db);
+  const subs = `(SELECT subsession_id FROM events WHERE series_id = ?1)`;
+  return db.prepare(`SELECT (SELECT COUNT(*) FROM events WHERE series_id = ?1) AS races,
+      (SELECT COUNT(*) FROM seasons WHERE series_id = ?1 AND id > 0) AS seasons,
+      (SELECT COUNT(*) FROM results WHERE session = 'race' AND subsession_id IN ${subs}) AS results,
+      (SELECT COUNT(*) FROM schedule WHERE series_id = ?1) AS scheduled,
+      (SELECT COUNT(*) FROM protests WHERE subsession_id IN ${subs}) AS protests,
+      (SELECT COUNT(*) FROM decisions WHERE subsession_id IN ${subs}) AS decisions,
+      (SELECT COUNT(*) FROM adjustments WHERE subsession_id IN ${subs}) AS penalties`).bind(id).first();
+}
+
+export async function deleteSeries(db, id) {
+  await ensureSchema(db);
+  const sr = await db.prepare(`SELECT * FROM series WHERE id = ?`).bind(id).first();
+  if (!sr) throw new Error("No such series.");
+  const size = await seriesSize(db, id);
+  const subs = `(SELECT subsession_id FROM events WHERE series_id = ?1)`, seas = `(SELECT id FROM seasons WHERE series_id = ?1)`;
+  const del = sql => db.prepare(sql).bind(id);
+  await db.batch([
+    // what hangs off the series' races
+    del(`DELETE FROM adjustments WHERE subsession_id IN ${subs}`), del(`DELETE FROM result_fixes WHERE subsession_id IN ${subs}`),
+    del(`DELETE FROM decisions WHERE subsession_id IN ${subs} OR series_id = ?1`), del(`DELETE FROM protests WHERE subsession_id IN ${subs} OR series_id = ?1`),
+    del(`DELETE FROM results WHERE subsession_id IN ${subs}`),
+    // what hangs off its seasons (the upcoming season included)
+    del(`DELETE FROM team_members WHERE team_id IN (SELECT id FROM teams WHERE series_id = ?1)`), del(`DELETE FROM teams WHERE series_id = ?1`),
+    del(`DELETE FROM season_rules WHERE season_id IN ${seas}`),
+    // what hangs off the series itself
+    del(`DELETE FROM signups WHERE series_id = ?1`), del(`DELETE FROM signup_rounds WHERE series_id = ?1`),
+    del(`DELETE FROM schedule WHERE series_id = ?1`), del(`DELETE FROM roster WHERE series_id = ?1`),
+    del(`DELETE FROM series_directors WHERE series_id = ?1`), del(`DELETE FROM series_logos WHERE series_id = ?1`),
+    del(`DELETE FROM discord_queue WHERE series_id = ?1`),
+    del(`DELETE FROM events WHERE series_id = ?1`), del(`DELETE FROM seasons WHERE series_id = ?1`), del(`DELETE FROM series WHERE id = ?1`),
+    db.prepare(`DELETE FROM driver_names WHERE cust_id NOT IN (SELECT cust_id FROM results)`),
+    db.prepare(`DELETE FROM drivers WHERE cust_id NOT IN (SELECT cust_id FROM results)`),
+  ]);
+  return { id, shortName: sr.short_name, slug: sr.slug, past: !!sr.past, ...size };
+}
+
+/*
  * Which series a results file belongs to. Normally the one with the file's league ID. But once a league ID has been
  * reused: a race already on the site stays where it is; a race from a season the site knows goes to that season's
  * series; and a race from a season it doesn't know, dated before the league changed hands, goes to the past series

@@ -48,7 +48,7 @@ import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } 
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, placeEvent, moveSeason, pointsExtras,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, deleteSeries, seriesSize, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -179,16 +179,17 @@ const when = (iso, withDay = true) => { const d = new Date(iso); if (isNaN(d)) r
 const LOCAL_JS = `<script>document.querySelectorAll('time[datetime]').forEach(t=>{try{const d=new Date(t.getAttribute('datetime'));
 t.textContent=d.toLocaleString(undefined,Object.assign(t.dataset.day==='1'?{weekday:'short',month:'short',day:'numeric'}:{},{hour:'numeric',minute:'2-digit',timeZoneName:'short'}));}catch(e){}});</script>`;
 
-function homePage(series, recent, user, next = new Map()) {
+function homePage(series, recent, user, next = new Map(), msg = "") {
+  msg = msg ? `<div class="msg ok">${esc(msg)}</div>` : "";
   const add = user && user.admin ? `<p><a class="btn" href="${BASE}/series/add" style="text-decoration:none;display:inline-block">Add series</a></p>` : "";
-  if (!series.length) return page("VSPEED GLR", `<h1>Results</h1><p class="sub">No races uploaded yet.</p>${add}`, { user });
+  if (!series.length) return page("VSPEED GLR", `<h1>Results</h1>${msg}<p class="sub">No races uploaded yet.</p>${add}`, { user });
   const now = series.filter(s => !s.past), past = series.filter(s => s.past);
   const cards = list => `<div class="cards">` + list.map(s => { const e = s.latestEvent, logo = logoUrl(s); return `<a class="card${logo ? " has-logo" : ""}" href="${BASE}/${esc(s.slug)}">${logo ? `<div class="slogo"><img src="${logo}" alt="${esc(s.short_name)} logo" loading="lazy"></div>` : ""}<b>${esc(s.short_name)}</b>${s.hidden ? ` <span class="cls">Hidden</span>` : ""}<div class="full">${esc(s.name)}</div>
       ${e ? `<div class="row"><span>Latest:</span> ${esc(e.track)}, ${day(e.start_time)}</div>
         <div class="row"><span>Won by</span> ${e.winners.map(w => (e.winners.length > 1 ? cls(w.carClass) : "") + esc(w.name)).join(" · ")}</div>` : ""}
       ${next.get(s.id) ? `<div class="row"><span>Next:</span> ${esc(next.get(s.id).track)}, ${when(next.get(s.id).starts_at)}</div>` : ""}
       <div class="row"><span>${s.races} race${s.races === 1 ? "" : "s"} uploaded</span></div></a>`; }).join("") + `</div>`;
-  let body = `<h1>Series</h1><p class="sub">${now.length} series</p>` + cards(now) + add + (past.length ? `<h2>Past series</h2><p class="tag">Series that have finished. Their results, standings and stats stay here.</p>` + cards(past) : "");
+  let body = `<h1>Series</h1>${msg}<p class="sub">${now.length} series</p>` + cards(now) + add + (past.length ? `<h2>Past series</h2><p class="tag">Series that have finished. Their results, standings and stats stay here.</p>` + cards(past) : "");
   body += `<h2>Latest races</h2>` + raceTable(recent, { series: true });
   return page("VSPEED GLR results", body + LOCAL_JS, { user });
 }
@@ -239,7 +240,7 @@ function hooksHtml(sr, queue, note) {
 
 // the series edit page's directors list (admins), once the Series Director role is set
 const dirOpts = async (db, seriesId) => ({ officialRole: await getSetting(db, "official_role"), directors: (await listDirectors(db)).filter(d => d.series_id === seriesId),
-  seasons: await seasonsOf(db, seriesId), others: (await listSeries(db)).filter(x => x.id !== seriesId).map(x => ({ id: x.id, short_name: x.short_name, past: x.past })) });
+  size: await seriesSize(db, seriesId), seasons: await seasonsOf(db, seriesId), others: (await listSeries(db)).filter(x => x.id !== seriesId).map(x => ({ id: x.id, short_name: x.short_name, past: x.past })) });
 
 // what kind of image these bytes are, by their first bytes (not the file's name): PNG, JPG or WebP, else ""
 function logoType(b) {
@@ -282,7 +283,19 @@ function leagueTools(sr, { seasons = [], others = [] } = {}) {
   return h;
 }
 
-function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRole = "", directors = [], seasons = [], others = [] } = {}) {
+// The site owner, at the bottom of Edit series: delete the series and everything in it (Dec 2026). The typed short
+// name is the safety step, as for setting a series aside.
+function deleteTools(sr, size) {
+  const S = `${BASE}/${esc(sr.slug)}/edit`, n = (v, one, many = one + "s") => `${v} ${v === 1 ? one : many}`;
+  const has = size ? [[size.seasons, "season"], [size.races, "race"], [size.results, "race result"], [size.scheduled, "schedule line"], [size.penalties, "points penalty", "points penalties"], [size.protests, "protest"], [size.decisions, "stewards' decision"]]
+    .filter(x => x[0]).map(x => n(...x)) : [];
+  return `<h2 id="delete">Delete this series</h2><p class="tag" style="white-space:normal"><b>Overlord only.</b> Deletes ${esc(sr.short_name)} and everything in it: its seasons, races and results, schedule, rules, teams, penalties, protests, stewards' decisions, signups, Series Directors and logo. Drivers who have no races in any other series go too. <b>This can't be undone from the site.</b> To take a series off the public pages and keep it, use "Hide from the Series List" above.</p>
+    <p class="tag" style="white-space:normal">${has.length ? `Right now ${esc(sr.short_name)} has ${has.join(", ")}.` : `Right now ${esc(sr.short_name)} has no races, schedule or penalties.`}</p>
+    <form method="post" action="${S}#delete" onsubmit="return confirm('Delete ${esc(sr.short_name).replace(/'/g, "\\'")} and everything in it? This can\\'t be undone.')"><input type="hidden" name="action" value="delete_series">
+    <label for="dl">Type the series' short name to confirm</label><input type="text" id="dl" name="confirm" maxlength="40" required autocomplete="off" style="max-width:260px"> <button class="btn" style="background:#b3261e">Delete this series</button></form>`;
+}
+
+function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRole = "", directors = [], seasons = [], others = [], size = null } = {}) {
   return page(`Edit ${sr.short_name}`, `<p class="crumb"><a href="${BASE}/">GLR</a> › <a href="${BASE}/${esc(sr.slug)}">${esc(sr.short_name)}</a></p>
     <h1>Edit series</h1><p class="sub">${esc(sr.name)} · ${sr.past ? "past series" : `iRacing league ${sr.id}`}</p>${err ? `<div class="msg bad">${esc(err)}</div>` : ""}
     <form method="post"><label for="sn">Short name (shown on the site)</label><input type="text" id="sn" name="short_name" value="${esc(sr.short_name)}" maxlength="40" required>
@@ -297,7 +310,7 @@ function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRol
     <form method="post" action="#logo" enctype="multipart/form-data"><input type="hidden" name="action" value="logo"><input type="file" name="file" accept="image/png,image/jpeg,image/webp" required> <button class="btn">Upload logo</button></form>
     <p class="tag">PNG, JPG or WebP, up to 500 KB. A wide logo with a clear background looks best. It shows on the Series List and at the top of the series' pages.</p>
     ${sr.logo_at ? `<form method="post" action="#logo"><input type="hidden" name="action" value="logo"><input type="hidden" name="remove" value="1"><button class="link">Remove this logo${builtIn(sr) ? " (back to the built-in one)" : ""}</button></form>` : ""}
-    ${hooksHtml(sr, queue, note)}${user && user.admin ? leagueTools(sr, { seasons, others }) : ""}`, { user });
+    ${hooksHtml(sr, queue, note)}${user && user.admin ? leagueTools(sr, { seasons, others }) : ""}${user && user.overlord ? deleteTools(sr, size) : ""}`, { user });
 }
 
 function sessionTable(rows, race, inClass, score = null) {
@@ -2155,7 +2168,9 @@ const site = {
         const next = new Map();
         for (const r of await upcoming(db, 120)) if (!next.has(r.series_id)) next.set(r.series_id, r);
         const all = await listSeries(db), off = new Set(all.filter(x => !shown(x, user)).map(x => x.id));
-        return homePage(all.filter(x => !off.has(x.id)), (await listEvents(db, { limit: 15 + (off.size ? 40 : 0) })).filter(e => !off.has(e.series_id)).slice(0, 15), user, next);
+        return homePage(all.filter(x => !off.has(x.id)), (await listEvents(db, { limit: 15 + (off.size ? 40 : 0) })).filter(e => !off.has(e.series_id)).slice(0, 15), user, next,
+          // the line after a series was deleted (Edit series): only for the one who can delete, so a link can't put words on the home page
+          user && user.overlord && /^Deleted /.test(url.searchParams.get("done") || "") ? url.searchParams.get("done").slice(0, 80) + "." : "");
       }
       if ((m = path.match(/^\/results\/(\d+)\/stewards$/))) {
         const sub = Number(m[1]);
@@ -2825,6 +2840,16 @@ const site = {
         if (request.method === "POST") {
           if (!sameOrigin(request, url)) return seriesEditPage(sr, user, "Save from this page.");
           const f = await request.formData(), act = f.get("action");
+          if (act === "delete_series") {
+            if (!user.overlord) return notFound("Check the link.", user);          // overlord only: to anyone else it isn't there
+            if (String(f.get("confirm") || "").trim().toLowerCase() !== sr.short_name.toLowerCase())
+              return seriesEditPage(sr, user, `Type ${sr.short_name} to confirm. Nothing was deleted.`, await queueFor(db, sr.id), "", await dirOpts(db, sr.id));
+            const r = await deleteSeries(db, sr.id);
+            const n = (v, one) => `${v} ${one}${v === 1 ? "" : "s"}`;
+            await logChange(db, { by: `discord:${user.id}:${user.name}`, seriesId: r.id, kind: "series",
+              summary: `Series deleted: ${r.shortName} (/${r.slug}${r.past ? ", a past series" : `, iRacing league ${r.id}`}), with ${n(r.seasons, "season")}, ${n(r.races, "race")}, ${n(r.protests, "protest")} and ${n(r.decisions, "decision")}` });
+            return Response.redirect(`${url.origin}${BASE}/?done=${encodeURIComponent(`Deleted ${r.shortName}`)}`, 303);
+          }
           if (act === "retire" || act === "move_season") {
             if (!user.admin) return notFound("Only Admins can do that.", user);
             const by = `discord:${user.id}:${user.name}`;

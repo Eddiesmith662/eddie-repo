@@ -72,3 +72,52 @@ test("the Help chat tells an admin those things belong to the site owner, and th
   assert.match((await s.page("/")).html, /href="\/help\/log">What people asked/);
   globalThis.fetch = inner;
 });
+
+test("only the overlord can delete a series: everything in it goes, other series and History stay", async () => {
+  const s = await setup();
+  // a second series (league 5000) that shares one driver with Test Cup and has drivers of its own
+  await s.addRace({ sub: 2000, date: week(1), league: 5000, leagueName: "Other Cup SERIES", season: 600, seasonName: "Other Cup Season 1", order: [0, 20, 21] });
+  await s.signIn(OWNER);
+  const slug = s.DB.raw.prepare("select slug from series where id = 5000").get().slug;
+  await s.post(`/${slug}/schedule`, { bulk: "2027-01-10, 8:00 PM, Test Oval" });
+  await s.post(`/${slug}/rules`, { source: "table", table: "40, 35", count: "2000" });
+  await s.post("/results/2000/stewards", { action: "decide", cust: "120", kind: "points", amount: "5", reason: "Rough driving" });
+  const count = q => s.DB.raw.prepare(q).get().n;
+  assert.equal(count("select count(*) n from results where subsession_id = 2000") > 0, true);
+
+  // an admin doesn't see the box and can't post it
+  await s.signIn(ADMIN);
+  let edit = (await s.page(`/${slug}/edit`)).html;
+  assert.doesNotMatch(edit, /Delete this series|delete_series/);
+  assert.equal((await s.post(`/${slug}/edit`, { action: "delete_series", confirm: "Other Cup" })).status, 404);
+  assert.equal(count("select count(*) n from series where id = 5000"), 1);
+
+  // the overlord sees it, with what the series has
+  await s.signIn(OWNER);
+  edit = (await s.page(`/${slug}/edit`)).html;
+  const short = s.DB.raw.prepare("select short_name n from series where id = 5000").get().n;
+  assert.ok(text(edit).includes(`Right now ${short} has 1 season, 1 race, 3 race results, 1 schedule line, 1 points penalty, 1 stewards' decision.`));
+  // the wrong name deletes nothing
+  let r = await s.post(`/${slug}/edit`, { action: "delete_series", confirm: "something else" });
+  assert.match(text(r.html), /Nothing was deleted/);
+  assert.equal(count("select count(*) n from events where series_id = 5000"), 1);
+  // the right name deletes the series and everything in it
+  r = await s.post(`/${slug}/edit`, { action: "delete_series", confirm: short.toLowerCase() });
+  assert.equal(r.status, 303);
+  assert.match(text((await s.page(new URL(r.location).pathname + new URL(r.location).search)).html), new RegExp(`Deleted ${short}[.]`));
+  for (const [t, where] of [["series", "id = 5000"], ["seasons", "series_id = 5000"], ["events", "series_id = 5000"], ["results", "subsession_id = 2000"], ["schedule", "series_id = 5000"],
+    ["season_rules", "season_id = 600"], ["decisions", "subsession_id = 2000"], ["adjustments", "subsession_id = 2000"]])
+    assert.equal(count(`select count(*) n from ${t} where ${where}`), 0, t);
+  assert.equal((await s.page(`/${slug}`)).status, 404);
+  assert.equal((await s.page("/results/2000")).status, 404);
+  // drivers only in the deleted series are gone; the one who also raced in Test Cup stays
+  assert.equal(count("select count(*) n from drivers where cust_id in (120, 121)"), 0);
+  assert.equal(count("select count(*) n from drivers where cust_id = 100"), 1);
+  // the other series is untouched, and History says who deleted what
+  assert.equal(count("select count(*) n from results where subsession_id = 1000 and session = 'race'"), 10);
+  assert.equal((await s.page("/test-cup/standings")).status, 200);
+  assert.ok(text((await s.page("/history")).html).includes(`Series deleted: ${short} (/${slug}, iRacing league 5000), with 1 season, 1 race, 0 protests and 1 decision`));
+  // someone else can't put a "Deleted" line on the home page with a link
+  s.cookie = "";
+  assert.doesNotMatch(text((await s.page("/?done=Deleted%20Everything")).html), /Deleted Everything/);
+});
