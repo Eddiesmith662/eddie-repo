@@ -573,7 +573,7 @@ function myRacesPage(user, d, { protests = [], decisions = [] } = {}) {
   body += `<h2>Races</h2>` + (races.length ? statCards(races) + `<div class="wrap"><table><tr><th>Date</th><th>Series</th><th>Track</th><th class="n">Start</th><th class="n">Finish</th><th class="n">Inc</th><th class="n">Pts</th><th></th></tr>` +
     races.slice(0, 40).map(x => `<tr><td><a href="${BASE}/results/${x.subsession_id}">${day(x.start_time)}</a></td><td>${x.slug ? `<a href="${BASE}/${esc(x.slug)}">${esc(x.short_name)}</a>` : esc(x.series_name || "")}</td><td>${esc(x.track)}</td>
       <td class="n">${x.start_pos ?? ""}</td><td class="n">${x.class_count > 1 ? cls(x.car_class) : ""}${place(x) ?? ""}<span class="tag"> / ${x.class_count > 1 ? x.class_starters : x.starters}</span></td><td class="n">${x.incidents ?? ""}</td>
-      <td class="n">${x.league_points ?? ""}</td><td><a class="tag" href="${BASE}/results/${x.subsession_id}/stewards">Stewards</a></td></tr>`).join("") + `</table></div>` +
+      <td class="n">${x.pts ?? ""}</td><td><a class="tag" href="${BASE}/results/${x.subsession_id}/stewards">Stewards</a></td></tr>`).join("") + `</table></div>` +
     (races.length > 40 ? `<p class="hint">The 40 most recent. Every race is on your <a href="${BASE}/drivers/${d.cust_id}">driver page</a>.</p>` : "")
     : `<p class="hint">No races here yet.</p>`);
   body += `<h2>Protests</h2><p class="tag">Filed by you or against you.</p>` + (protests.length ? protestTable(protests) : `<p class="hint">None.</p>`);
@@ -696,7 +696,7 @@ function driverPage(d, user, { aliases = [], all = [], msg = "", discord = null 
       races.map(x => { const multi = x.class_count > 1; return `<tr><td><a href="${BASE}/results/${x.subsession_id}">${day(x.start_time)}</a></td><td>${esc(x.track)}</td>
         <td class="n">${x.start_pos ?? ""}</td><td class="n">${multi ? cls(x.car_class) : ""}${place(x) ?? ""}<span class="tag"> / ${multi ? x.class_starters : x.starters}</span></td>
         <td class="n">${x.laps ?? ""}</td><td class="n">${x.laps_led || ""}</td><td class="n">${x.incidents ?? ""}</td><td>${esc(x.reason_out)}</td>
-        <td class="n">${x.league_points ?? ""}</td></tr>`; }).join("") + `</table></div>`;
+        <td class="n">${x.pts ?? ""}</td></tr>`; }).join("") + `</table></div>`;
   }
   if (user && user.admin) body += mergePanel(d, aliases, all, msg);
   return page(d.name, body, { user });
@@ -1000,6 +1000,22 @@ async function raceScore(db, ev) {
   for (const g of st.groups) for (const r of g.races) Object.assign(points, r.points);
   // the line under the race table: only the parts this season's rules have (bonuses, qualifying points) are named
   return { points, note: `Pts: the driver's race points${Object.values(rules.bonus).some(Boolean) ? " + bonus points" : ""}${rules.qualifying.length ? " + qualifying points" : ""}${adj.length ? ", after penalties" : ""}` };
+}
+
+// A driver's points in each of their races, as the race's own page and the standings show them: under each season's
+// rules, with bonuses, qualifying points and penalties. Until Dec 2026 the driver page and My races showed iRacing's
+// league points: empty for a race sent by the overlay, and without the series' bonuses (Grand National, Nov 8-22).
+// A race that doesn't count for points shows none; a race in no season keeps iRacing's number, as on its own page.
+async function addSeriesPoints(db, d) {
+  const seasons = new Map();
+  for (const x of d.races) { x.pts = x.season_id ? null : x.league_points; if (x.season_id && x.series_id) seasons.set(x.season_id, x.series_id); }
+  const pts = new Map();
+  await Promise.all([...seasons].map(async ([seasonId, seriesId]) => {
+    const st = await seasonStandings(db, { id: seriesId }, { id: seasonId });
+    for (const g of st.groups) for (const r of g.races) { const p = r.points[d.cust_id]; if (p) pts.set(r.subsession_id, p.pts); }
+  }));
+  for (const x of d.races) if (pts.has(x.subsession_id)) x.pts = pts.get(x.subsession_id);
+  return d;
 }
 
 const num = v => (v > 0 ? `+${v}` : `${v}`);
@@ -2295,6 +2311,7 @@ const site = {
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/me`, 302);
         const d = user.cust ? await getDriver(db, user.cust) : null;
         if (!d) return Response.redirect(`${url.origin}${BASE}/me/driver?back=${BASE}/me`, 302);
+        await addSeriesPoints(db, d);
         return myRacesPage(user, d, { protests: await listProtests(db, { involving: user.cust, limit: 50 }), decisions: await decisionsFor(db, user.cust) });
       }
       if (path === `${BASE}/accounts`) {
@@ -2533,6 +2550,7 @@ const site = {
           d = { cust_id: cust, name: added[0].name, names: [], races: [] };
         }
         const discord = user && user.official ? await linkedAccount(db, cust) : null;
+        await addSeriesPoints(db, d);
         return driverPage(d, user, user && user.admin ? { aliases: await aliasesOf(db, cust), all: await findDrivers(db), msg, discord } : { discord });
       }
       if ((m = path.match(/^\/api\/standings\/([a-z0-9-]+)$/))) {

@@ -162,3 +162,32 @@ test("the Rules form has US Open Wheel, IMSA and NASCAR buttons that fill in our
   const api = await s.json("/api/series/test-cup/points");
   assert.deepEqual([api.source, api.table, api.others, api.bonus], ["table", p.table, 5, p.bonus]);
 });
+
+test("a driver's page and My races show the series' points for each race, not iRacing's", async () => {
+  const s = makeSite();
+  // race 1 has iRacing's points (40 for the win); race 2's file has none, like a race sent by the overlay
+  await s.addRace({ sub: 1000, date: new Date(Date.now() - 8 * 864e5).toISOString() });
+  await s.addRace({ sub: 1001, date: new Date(Date.now() - 864e5).toISOString(), points: [] });
+  const row = (html, sub) => text(html.split(`/results/${sub}"`)[1].split("</tr>")[0]);
+  // no rules yet: iRacing's league points, as on the race's own page
+  let page = (await s.page("/drivers/100")).html;
+  assert.ok(row(page, 1000).trim().endsWith(" 40"), row(page, 1000));
+  // our own table with a bonus: 50 for the win + 1 for leading, in both races
+  await s.signIn();
+  await s.post("/test-cup/rules", [["source", "table"], ["table", "50, 45, 40"], ["others", "5"], ["b_led", "1"], ["count", "1000"], ["count", "1001"]]);
+  page = (await s.page("/drivers/100")).html;
+  assert.ok(row(page, 1000).trim().endsWith(" 51"), row(page, 1000));
+  assert.ok(row(page, 1001).trim().endsWith(" 51"), row(page, 1001));
+  assert.ok(row((await s.page("/drivers/101")).html, 1001).trim().endsWith(" 45"));
+  // a points penalty shows too
+  await s.post("/results/1001/stewards", { action: "decide", cust: "100", kind: "points", amount: "10", reason: "Rough driving" });
+  assert.ok(row((await s.page("/drivers/100")).html, 1001).trim().endsWith(" 41"));
+  // My races says the same
+  await s.post("/results/1001/stewards", { action: "link", cust: "100" });
+  const mine = (await s.page("/me")).html;
+  assert.match(row(mine, 1001), / 41 Stewards/);
+  assert.match(row(mine, 1000), / 51 Stewards/);
+  // a race that doesn't count for points shows none
+  await s.post("/test-cup/rules", [["source", "table"], ["table", "50, 45, 40"], ["others", "5"], ["b_led", "1"], ["count", "1001"]]);
+  assert.ok(row((await s.page("/drivers/100")).html, 1000).trim().endsWith("Running"));
+});
