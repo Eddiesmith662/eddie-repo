@@ -141,11 +141,24 @@ test("a driver files a protest and a steward decides it", async () => {
   r = await s.post("/results/1001/stewards", { action: "protest", against: "101", lap: "12", what: "Turned me in turn 3 without a lift." });
   assert.match(text(r.html), /Protest filed/);
   const pid = Number(text(r.html).match(/number (\d+)/)[1]);
-  // the public report shows who protested whom, but not what was written
+  // nobody outside the protest sees it: not someone who isn't signed in, not another driver
   s.cookie = "";
   let pub = text((await s.page("/results/1001/stewards")).html);
+  assert.doesNotMatch(pub, /Racer C protests|Protest \d|without a lift|No protests filed/);
+  assert.match(pub, /Protests are shown only to the stewards and to the drivers in them\. Sign in to see one that involves you\./);
+  await s.signIn({ id: "51", roles: [], nick: "Driver D" });
+  await s.post("/results/1001/stewards", { action: "link", cust: "103" });
+  pub = text((await s.page("/results/1001/stewards")).html);
+  assert.doesNotMatch(pub, /Racer C protests|Protest \d|without a lift/);
+  assert.match(pub, /There are none here that involve you\./);
+  // the driver it's against sees who protested them, but not what was written; the one who filed it sees it all
+  await s.signIn({ id: "52", roles: [], nick: "Driver B" });
+  await s.post("/results/1001/stewards", { action: "link", cust: "101" });
+  pub = text((await s.page("/results/1001/stewards")).html);
   assert.match(pub, /Racer C protests #2 Racer B/);
   assert.ok(!pub.includes("without a lift"));
+  await s.signIn({ id: "50", roles: [], nick: "Driver C" });
+  assert.match(text((await s.page("/results/1001/stewards")).html), /Racer C protests #2 Racer B.*without a lift/);
   // a driver can't decide; a steward (race control role) can
   await s.signIn({ id: "50", roles: [], nick: "Driver C" });
   assert.equal((await s.post("/results/1001/stewards", { action: "decide", protest: String(pid), cust: "101", kind: "positions", amount: "3", reason: "x" })).status, 404);
@@ -153,6 +166,14 @@ test("a driver files a protest and a steward decides it", async () => {
   assert.ok((await s.page("/protests")).html.includes(`stewards#p${pid}`));
   r = await s.post("/results/1001/stewards", { action: "decide", protest: String(pid), cust: "101", kind: "positions", amount: "3", reason: "Avoidable contact" });
   assert.match(text(r.html), /Decision saved: Racer B: Moved back 3 places/);
+  assert.match(text(r.html), /Racer C protests #2 Racer B.*without a lift/);       // the steward sees the protest and its text
+  // the decision is public, but not that a protest led to it
+  const keep = s.cookie; s.cookie = "";
+  pub = text((await s.page("/results/1001/stewards")).html);
+  assert.match(pub, /Moved back 3 places.*Avoidable contact/);
+  assert.doesNotMatch(pub, /\(protest \d+\)|Racer C protests/);
+  s.cookie = keep;
+  assert.match(text((await s.page("/results/1001/stewards")).html), /\(protest \d+\)/);
   const ev = (await s.json("/api/results/1001")).event;
   assert.equal(ev.sessions.race.find(x => x.cust_id === 101).finish_pos, 5);
   assert.equal(ev.decisions[0].made_by, undefined);                  // steward names stay off the public data

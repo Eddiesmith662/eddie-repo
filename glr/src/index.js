@@ -440,6 +440,11 @@ f.forEach(c=>c.onchange=go);})();</script>`;
 function stewardsPage(ev, user, { protests = [], steward = false, msg = "", report = null } = {}) {
   const race = (ev.sessions.race || []).slice().sort((a, b) => a.finish_pos - b.finish_pos);
   const decs = ev.decisions || [];
+  // A protest is shown only to the stewards (Race Control, the series' directors, Admins, the site owner) and to the
+  // two drivers in it: the one who filed it and the one it's against (Dec 2026). Until then the report showed everyone
+  // who protested whom. The decisions stay public; only the "(protest 12)" note on one is kept to the same people.
+  const sees = p => !!p && (steward || involvedIn(user, p));
+  const shown = protests.filter(sees);
   const ok = /^(Protest filed|Decision saved|Linked|Removed|Withdrawn|Reopened|Closed|Sent)/.test(msg);
   let body = crumb(ev) + `<h1>Stewards: ${esc(ev.track)}</h1><p class="sub">${day(ev.start_time)}${ev.season_name ? " · " + esc(ev.season_name) : ""} · <a href="${BASE}/results/${ev.subsession_id}">Results</a></p>`
     + (msg ? `<div class="msg ${ok ? "ok" : "bad"}">${esc(msg)}</div>` : "");
@@ -455,14 +460,15 @@ function stewardsPage(ev, user, { protests = [], steward = false, msg = "", repo
     decs.map(d => { const off = d.status === "withdrawn", rc = d.source === "race control", info = d.info || {}, lap = decLap(d);
       return `<tbody class="dec" data-lap="${lap}" data-driver="${esc(d.name || d.cust_id)}" data-type="${esc(KINDS[d.kind] || d.kind)}" data-from="${decFrom(d)}"><tr${off ? ' class="wd"' : ""}><td class="n">${lap}</td><td>${driverLink(d.cust_id, `${d.car_number ? "#" + d.car_number + " " : ""}${d.name || d.cust_id}`)}</td>
       <td><b>${esc(decisionText(d))}</b>${servedText(d)}</td><td>${decFrom(d)}</td>
-      <td style="white-space:normal">${esc(d.reason)}${d.protest_id ? ` <span class="tag">(protest ${d.protest_id})</span>` : ""}${d.edited_at ? `<br><span class="tag">Changed ${day(d.edited_at)} by ${esc(whoName(d.edited_by))}, was ${esc(d.edited_from || "")}</span>` : ""}${off ? `<br><span class="tag">Withdrawn${d.withdrawn_reason ? ": " + esc(d.withdrawn_reason) : ""}</span>` : ""}</td><td>${day(d.made_at)}</td>
+      <td style="white-space:normal">${esc(d.reason)}${d.protest_id && sees(protests.find(p => p.id === d.protest_id)) ? ` <span class="tag">(protest ${d.protest_id})</span>` : ""}${d.edited_at ? `<br><span class="tag">Changed ${day(d.edited_at)} by ${esc(whoName(d.edited_by))}, was ${esc(d.edited_from || "")}</span>` : ""}${off ? `<br><span class="tag">Withdrawn${d.withdrawn_reason ? ": " + esc(d.withdrawn_reason) : ""}</span>` : ""}</td><td>${day(d.made_at)}</td>
       ${steward ? `<td>${off || d.cust_id === (user && user.cust) || involvedIn(user, protests.find(p => p.id === d.protest_id)) ? "" : `<button type="button" class="link" onclick="const r=this.closest('tr').nextElementSibling;r.hidden=!r.hidden">Edit</button> `}${off || d.cust_id === (user && user.cust) || involvedIn(user, protests.find(p => p.id === d.protest_id)) ? "" : rc ? `<form method="post" action="#top" onsubmit="return confirm('Withdraw this race control call? It stays on the report, crossed out, and anything it changed goes back. Race control can\\'t bring it back.')"><input type="hidden" name="action" value="undo"><input type="hidden" name="id" value="${d.id}"><button class="link">Withdraw</button></form>`
         : `<form method="post" action="#top" onsubmit="return confirm('Take this decision back? Any points or places it changed go back too.')"><input type="hidden" name="action" value="undo"><input type="hidden" name="id" value="${d.id}"><button class="link">Take back</button></form>`}</td>` : ""}</tr>${steward && !(off || d.cust_id === (user && user.cust) || involvedIn(user, protests.find(p => p.id === d.protest_id))) ? `<tr class="editrow" hidden><td colspan="7">${editForm(d)}</td></tr>` : ""}</tbody>`; }).join("") + `</table></div>` + DEC_JS
     : `<p class="hint">No decisions for this race.</p>`);
   // the protests: who protested whom, and where it stands. What was written is for the stewards and the driver who filed it.
   body += `<h2>Protests</h2>`;
-  if (!protests.length) body += `<p class="hint">No protests filed.</p>`;
-  for (const p of protests) {
+  if (!steward) body += `<p class="tag">Protests are shown only to the stewards and to the drivers in them.${shown.length ? "" : user ? " There are none here that involve you." : " Sign in to see one that involves you."}</p>`;
+  else if (!protests.length) body += `<p class="hint">No protests filed.</p>`;
+  for (const p of shown) {
     const mine = user && user.cust && p.filer_cust === user.cust;
     const pd = decs.filter(d => d.protest_id === p.id);
     body += `<div class="protest" id="p${p.id}"><p><b>Protest ${p.id}</b> · ${who(p)}${p.lap ? ` · ${esc(p.lap)}` : ""} · ${statusTag(p)}${pd.length ? ` · ${pd.map(d => esc(`${d.name || ""}: ${decisionText(d)}`)).join("; ")}` : ""}</p>`;
@@ -488,7 +494,7 @@ function stewardsPage(ev, user, { protests = [], steward = false, msg = "", repo
     <label for="lap">Where (lap, turn)</label><input type="text" id="lap" name="lap" maxlength="40" placeholder="e.g. lap 42, turn 3">
     <label for="what">What happened</label><textarea id="what" name="what" rows="5" maxlength="2000" required></textarea>
     <label for="vid">Video link (optional: YouTube, Twitch clip, Streamable...)</label><input type="text" id="vid" name="video" maxlength="500" placeholder="https://">
-    <p class="tag">The stewards see what you write. The report shows who protested whom and the decision.</p>
+    <p class="tag">The stewards see what you write. Only the stewards, you and the driver you protest can see that the protest was made; the stewards' decision is shown to everyone.</p>
     <p><button class="btn">File protest</button></p></form>`;
   if (steward) body += `<h2 id="pnew">Stewards' decision</h2><p class="tag">A decision without a protest (something the stewards saw themselves). It shows on the report, changes the results for places and disqualifications, and goes on the series' penalties for points.</p>` + decisionForm(ev, race, { self: user.cust });
   return page(`Stewards: ${ev.track}`, body, { user });
