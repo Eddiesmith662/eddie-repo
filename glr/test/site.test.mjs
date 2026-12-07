@@ -117,10 +117,15 @@ test("the GLR theme has a Dark switch that's remembered", async () => {
   const s = await seeded(1);
   let html = (await s.page("/test-cup/standings")).html;
   assert.ok(html.includes('id="modeSw"'));
+  assert.ok(html.includes('<html lang="en" class="dark">'));          // dark is how the site opens
+  s.cookie = "glr_mode=light";                                        // someone who switched to light keeps light
+  html = (await s.page("/test-cup/standings")).html;
   assert.ok(!html.includes('<html lang="en" class="dark">'));
   s.cookie = "glr_mode=dark";
   html = (await s.page("/test-cup/standings")).html;
   assert.ok(html.includes('<html lang="en" class="dark">'));
+  // widgets for other websites and OBS don't follow the switch
+  assert.ok(!(await s.page("/test-cup/widget/standings")).html.includes('class="dark"'));
   assert.equal((await s.go("/theme/glr-logo-dark.png")).status, 200);
   await s.signIn();
   await s.post("/settings", { theme: "vspeed" });                    // the VSPEED theme is dark already: no switch

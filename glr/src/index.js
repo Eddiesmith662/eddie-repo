@@ -1417,7 +1417,8 @@ try{document.cookie="glr_mode="+(d?"dark":"light")+";path=/;max-age=31536000;sam
 async function applyTheme(res, db, url, request) {
   if (!(res.headers.get("content-type") || "").startsWith("text/html")) return res;
   const { theme, short } = await siteTheme(db, url), t = THEMES[theme];
-  const dark = !!t.dark && request && cookies(request).glr_mode === "dark";
+  // dark is how the site opens (Dec 2026); light is for someone who has switched to it (the switch's cookie says so)
+  const dark = !!t.dark && !(request && cookies(request).glr_mode === "light");
   const html = (await res.text())
     .replace("__THEME_MODE__", dark ? ` class="dark"` : "")
     .replace("__THEME_VARS__", t.vars)
