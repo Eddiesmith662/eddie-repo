@@ -121,6 +121,11 @@
   td.d { font-weight: 600; }
   td.d .dn2 { display: flex; align-items: center; gap: 4px; min-width: 0; }
   td.d .nm { overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+  /* still in the playoffs (their card has a place in the current round): dark green, with a green edge that also
+     shows on the car on camera, which keeps its own colour */
+  #order tbody tr.po:not(.camcar) { background: #133d25; }   /* the row too: on a phone a sliver shows between the pinned columns */
+  #order tbody tr.po td { background: #133d25; }
+  #order tbody tr.po td:first-child { box-shadow: inset 3px 0 0 var(--green); }
   tr.camcar td { background: #3a1420 !important; }
   .oncam { color: var(--red); font-size: 11px; font-weight: 800; letter-spacing: .5px; white-space: nowrap; margin-left: 4px; }
   .tag .sh { display: none; }
@@ -161,6 +166,7 @@
     #order th:nth-child(1), #order td:nth-child(1) { left: 0; } #order th:nth-child(2), #order td:nth-child(2) { left: 36px; }
     #order th:nth-child(3), #order td:nth-child(3) { left: 80px; }
     #order th:nth-child(-n+3) { background: var(--panel2); }
+    #order tbody tr.po td:nth-child(-n+3) { background: #133d25; }
   }
 </style>
 </head>
@@ -222,6 +228,9 @@ const ord = n => { n = +n; const t = n % 100; return n + (t >= 11 && t <= 13 ? '
 
 // during the race (and at the finish): where the driver stands in live points as they run, in place of the line
 // written before the race. null when there are no live points for them (not switched on, or not in the race).
+// Still in the playoffs: the driver's card (from the league site) has a place in the current round. Out of the
+// playoffs, the regular season, or no card (an overlay before v1.5.54, a race that isn't on the site): not.
+function inPlayoffs(n) { const c = CARDS[n]; return !!(c && c.ch && c.ch.round); }
 function liveFor(n) {
   const d = D || {}, s = d.sess || {}, lp = d.lp;
   if (!s.race || !(s.state >= 4) || !lp || !lp.rows) return null;
@@ -404,7 +413,7 @@ function render() {
     const tags = (c.cam ? '<span class="oncam">●<span class="lg"> ON CAMERA</span></span>' : '') +
                  (c.pit ? tag('pit', 'PIT', 'PIT') : '') + (c.bf ? tag('bf', 'BLACK FLAG', 'BF') : '') +
                  (c.mb ? tag('mb', 'REPAIRS', 'RP') : '') + (c.out ? tag('out', esc(c.out), 'OUT') : '');
-    return '<tr data-n="' + esc(c.n) + '" class="' + (c.cam ? 'camcar ' : '') + (CARDS[c.n] ? 'tap ' : '') + (c.n === pickN ? 'picked ' : '') + (c.out ? 'out' : '') + '">' +
+    return '<tr data-n="' + esc(c.n) + '" class="' + (c.cam ? 'camcar ' : '') + (CARDS[c.n] ? 'tap ' : '') + (inPlayoffs(c.n) ? 'po ' : '') + (c.n === pickN ? 'picked ' : '') + (c.out ? 'out' : '') + '">' +
       '<td class="p num">' + esc(c.p) + '</td><td class="n num">' + esc(c.n) + '</td>' +
       '<td class="d l"><span class="dn2"><span class="nm">' + esc(c.d) + '</span>' + tags + '</span></td>' +
       '<td class="num ' + (c.ld ? 'ld' : '') + '">' + esc(c.g === 'LEADER' ? 'Leader' : c.g) + '</td>' +

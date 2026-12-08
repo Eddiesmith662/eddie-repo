@@ -374,6 +374,34 @@ class PageInABrowser(unittest.TestCase):
         page.mouse.up()
         page.wait_for_selector("#pick:not([hidden])")
 
+    def test_playoff_drivers_are_dark_green_in_the_running_order(self):
+        # Dec 7, 2026 (Eddie): announcers should see at a glance who in the running order is still in the playoffs.
+        # A driver is in them when their card has a place in the current round; a driver who is out, or has no card, isn't.
+        out = {"season": "Test Cup Season 1", "s": CARD_A["s"], "ch": {"out": "the Round of 12"}}
+        page = self.open(update(feed()), cards({"1": CARD_A, "2": CARD_B, "02": out}))
+        page.wait_for_selector('#cars tr[data-n="2"].po')
+        green = "rgb(19, 61, 37)"
+        bg = lambda n, col=4: page.evaluate(
+            "([n, col]) => getComputedStyle(document.querySelector('#cars tr[data-n=\"' + n + '\"] td:nth-child(' + col + ')')).backgroundColor", [n, col])
+        self.assertEqual(bg("2"), green)                                # first row (odd)
+        self.assertNotEqual(bg("02"), green, "a driver who is out of the playoffs is not highlighted")
+        self.assertEqual(page.locator('#cars tr[data-n="02"].po').count(), 0)
+        # the car on camera keeps its own colour, with a green edge to say it's a playoff driver too
+        self.assertEqual(page.locator('#cars tr[data-n="1"].po.camcar').count(), 1)
+        self.assertNotEqual(bg("1"), green)
+        edge = lambda n: page.evaluate(
+            "n => getComputedStyle(document.querySelector('#cars tr[data-n=\"' + n + '\"] td')).boxShadow", n)
+        self.assertIn("rgb(47, 191, 91)", edge("1"))
+        self.assertIn("rgb(47, 191, 91)", edge("2"))
+        self.assertEqual(edge("02"), "none")
+        # on a phone the first three columns stay in view with their own background: they are green too
+        page.set_viewport_size({"width": 390, "height": 800})
+        self.assertEqual(bg("2", 1), green)
+        self.assertEqual(bg("2", 3), green)
+        # without cards (an overlay before v1.5.54, or a race that isn't on the league site) nothing is highlighted
+        plain = self.open(update(feed()))
+        self.assertEqual(plain.locator("#cars tr.po").count(), 0)
+
     def test_during_the_race_the_card_follows_live_points(self):
         page = self.open(update(feed(state=4, lp=True)), cards({"1": CARD_A, "2": CARD_B}))
         page.wait_for_selector("#drv .need")

@@ -245,7 +245,9 @@ Nothing on their page can change anything on your PC.
 In a league race on GLR HUB, the driver on camera has a card: their place and points, the season's numbers, the season
 in a few words, and in the playoffs what they need (before the race) or where they stand as they run (during it, with
 Live points on), beside their team, sponsor, hometown and bio. Announcers can tap any driver in the running order or
-live points to open that driver's card under it; a second tap or **Close** puts it away.
+live points to open that driver's card under it; a second tap or **Close** puts it away. In the playoffs, the drivers
+still in the current round are dark green in the running order (the car on camera keeps its own colour, with a green
+edge).
 
 If a link gets passed around, **New link** (Setup tab) makes a fresh one and the old one stops working straight away.
 The relay itself runs on Cloudflare and is looked after by VSPEED.
