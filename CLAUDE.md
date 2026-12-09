@@ -63,6 +63,10 @@ Three Claude chats work on this repo at once, all on `main`. Each owns one piece
   with `datafiles.load_json` (keeps damaged files aside, falls back to `.bak`). Never `open(path, "w")` on a data file.
 - Anything that can fail on race night must never stop the telemetry loop: wrap it and log with `diag.error`.
 - Nothing goes on air by itself: new graphics wait for a button press in the control panel.
+- Graphics that stick in vMix or OBS: `static/animguard.js` watches every animation on the overlay page and the
+  standings / race info / team page, puts a part left hidden back on screen, finishes an animation that stalls, and
+  logs it. Don't add another check for one graphic: if one still sticks, read the guard's log line in the diagnostics
+  zip and fix the guard. (Dec 7, 2026: Eddie asked for one overlay-wide fix in place of a patch per graphic.)
 - Comments and messages are written for producers and maintainers in plain words, with the real race that showed a
   problem (track, date) where there is one.
 

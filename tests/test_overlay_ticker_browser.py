@@ -93,7 +93,9 @@ class TickerComesBack(unittest.TestCase):
             self.bring_up_stuck("#tower .sub")
         finally:
             server.diag.client_error = real
-        self.assertTrue(any("Ticker up with its lap line hidden" in m for m in logged), logged)
+        # Since Dec 7, 2026 the animation guard (animguard.js) usually gets there first and says it its own way; the
+        # ticker's own check is still underneath and says it the old way when it is the one that finds it.
+        self.assertTrue(any("Ticker up with its lap line hidden" in m or "Ticker › sub: left hidden after coming on" in m for m in logged), logged)
 
     def test_a_ticker_that_came_up_fine_is_left_alone(self):
         self.bring_up_stuck("")

@@ -12,3 +12,5 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
+
+Stuck graphics: in vMix and OBS a graphic could stop partway through coming on or going off and stay that way until the input was refreshed (the Broadcast team graphic on Dec 7; the ticker, results board, Biggest movers and starting grid before it). Every graphic is now watched by one guard: a part left hidden after coming on is put on screen, and an animation that doesn't finish is finished. Each time it steps in, a line goes in the log, so a diagnostics zip shows which graphic and how. Nothing to do. If a graphic still sticks, Save diagnostics and send it.

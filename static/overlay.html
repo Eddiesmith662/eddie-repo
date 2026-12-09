@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>VSPEED Overlay</title>
+<script src="/static/animguard.js"></script><!-- one guard for every graphic's animations: loaded first, see the file -->
 <script>/* report this page's errors to the overlay's log file (data/logs) */
 (function () { let n = 0; const page = 'overlay';
   function rep(msg, src, line) { if (++n > 20) return; try { fetch('/api/clientlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page, msg: String(msg), src: src || '', line: line || '' }) }).catch(() => {}); } catch (e) {} }
@@ -1845,6 +1846,7 @@ const WIDGETS = {
 // native widgets get a full-screen holder that carries the layout transform (the widget keeps its own show/hide animation)
 for (const id in WIDGETS) {
   const w = WIDGETS[id], el = $(w.el);
+  if (window.AnimGuard) AnimGuard.names[w.el] = w.name;      // the animation guard's log lines name the graphic
   w.to = w.to || w.from.slice(); w.s = w.s || 1;
   if (w.frame) { w.holder = el; continue; }
   const h = document.createElement('div');

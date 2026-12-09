@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Top 20 Standings</title>
+<script src="/static/animguard.js"></script><!-- one guard for every graphic's animations: loaded first, see the file -->
 <script>/* report this page's errors to the overlay's log file (data/logs) */
 (function () { let n = 0; const page = 'standings graphic';
   function rep(msg, src, line) { if (++n > 20) return; try { fetch('/api/clientlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page, msg: String(msg), src: src || '', line: line || '' }) }).catch(() => {}); } catch (e) {} }
@@ -665,6 +666,9 @@ async function pollAnalysis() {
   setTimeout(pollAnalysis, 300);
 }
 
+
+// the animation guard (animguard.js) watches every animation on this page; its log lines name the graphic
+if (window.AnimGuard) { AnimGuard.page = 'standings graphic'; AnimGuard.names = { panel: 'Standings', bracket: 'Bracket', analysis: 'Race info', team: 'Broadcast team' }; }
 
 // ---------------- Broadcast team box (page: /team) ----------------
 const T_DEFAULT = { title: 'BROADCASTING TEAM', people: [['Sam Rivera', 'Lead Commentary'], ['Jordan Lee', 'Co-Commentary'], ['Casey Hart', 'Producer']] };
