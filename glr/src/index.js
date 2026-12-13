@@ -126,7 +126,9 @@ select,input[type=number],input[type=date],input[type=time]{color-scheme:dark;pa
 input[type=number]{width:90px}tr.cut td{border-top:2px solid var(--accent)!important}.st{font-size:12px;font-weight:600;color:#ffb84d}.st.good{color:#4fd18b}.st.bad{color:#ff6b6b}
 fieldset{min-width:0;border:1px solid var(--line);border-radius:8px;margin:16px 0;padding:6px 16px 14px}legend{padding:0 6px;font-weight:600}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 16px}.chk{display:flex;gap:8px;align-items:center;margin:8px 0;color:var(--text);font-size:14px}
-.rules p{margin:6px 0}details{margin:14px 0}summary{cursor:pointer;color:var(--dim)}.btn.ghost{background:#2c2c32}input[type=text]{width:100%;max-width:360px;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit}
+.rules p{margin:6px 0}.pg{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin:6px 0 12px;max-width:760px}.pg span{border:1px solid var(--line);border-radius:6px;background:var(--card);text-align:center;padding:4px 2px;line-height:1.25}.pg i{display:block;font-style:normal;font-size:11px;color:var(--dim)}.pg b{font-size:15px}
+@media (max-width:640px){.pg{grid-template-columns:repeat(5,1fr)}}
+.racts{margin:-8px 0 16px;padding-left:14px;display:flex;gap:8px;flex-wrap:wrap}.racts a.btn{text-decoration:none;display:inline-block;padding:7px 14px}details{margin:14px 0}summary{cursor:pointer;color:var(--dim)}.btn.ghost{background:#2c2c32}input[type=text]{width:100%;max-width:360px;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit}
 header{flex-wrap:wrap;row-gap:6px}header .me{flex-wrap:wrap;justify-content:flex-end;column-gap:12px;row-gap:4px}
 .lead{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:0 0 18px}.lead div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
 .lead small{display:block;color:var(--dim);font-size:12px}.lead b{font-size:18px}.lead span{display:block;font-size:14px}
@@ -374,12 +376,13 @@ function resultPage(ev, user, { fixes = [], edit = false, msg = "", score = null
   const facts = [ev.laps != null && `${ev.laps} laps`, ev.cautions != null && `${ev.cautions} caution${ev.cautions === 1 ? "" : "s"}${ev.caution_laps ? ` (${ev.caution_laps} laps)` : ""}`,
     ev.lead_changes != null && `${ev.lead_changes} lead changes`, ev.sof && `SOF ${ev.sof}`].filter(Boolean).join(" · ");
   let body = crumb(ev) + `<h1>${esc(ev.track)}${prov(ev)}</h1>${ev.status === "provisional" ? `<p class="hint" style="padding-left:14px">Provisional: sent by the broadcast overlay at the end of the race. It's replaced by the official iRacing results file when that's uploaded, which also adds league points, qualifying and practice.</p>` : ""}<p class="sub">${day(ev.start_time)}${ev.season_name ? " · " + esc(ev.season_name) : ""}${facts ? " · " + facts : ""}</p>`;
+  const nd = (ev.decisions || []).length, SW = `${BASE}/results/${ev.subsession_id}/stewards`;
+  body += `<p class="racts"><a class="btn ghost" href="${SW}">Stewards' report${nd ? ` · ${nd} decision${nd === 1 ? "" : "s"}` : ""}</a><a class="btn ghost" href="${SW}#file">File a protest</a></p>`;
   const names = { race: "Race", qualify: "Qualifying", practice: "Practice", warmup: "Warmup" };
   for (const s of ["race", "qualify", "warmup", "practice", ...Object.keys(ev.sessions).filter(k => !names[k])])
     if (ev.sessions[s]) body += sessionTables(ev.sessions[s], s === "race", names[s] || s, s === "race" ? score && score.points : null)
       + (s === "race" && score && score.note ? `<p class="tag">${score.note}</p>` : "") + (s === "race" ? fixesHtml(fixes) : "");
-  const nd = (ev.decisions || []).length;
-  body += `<p class="stw"><a href="${BASE}/results/${ev.subsession_id}/stewards">Stewards' report</a>${nd ? ` · ${nd} decision${nd === 1 ? "" : "s"}` : ""} · drivers in this race can file a protest there</p>`;
+  body += `<p class="stw"><a href="${SW}">Stewards' report</a>${nd ? ` · ${nd} decision${nd === 1 ? "" : "s"}` : ""} · drivers in this race can file a protest there</p>`;
   body += `<p class="tag">iRacing session ${ev.subsession_id}</p>`;
   if (edit) body += officialsPanel(ev, msg, seasons);
   return page(`${ev.track} results`, body, { user });
@@ -1158,11 +1161,15 @@ function standingsPage(sr, seasons, season, st, user) {
   return page(`${sr.short_name} standings`, body, { user });
 }
 
+// points for 1st, 2nd, 3rd... as a grid of small boxes, ten to a row (five on a phone)
+const nthPlace = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+const pointsGrid = table => `<div class="pg">${table.map((v, i) => `<span><i>${nthPlace(i + 1)}</i><b>${v}</b></span>`).join("")}</div>`;
+
 function rulesSummary(rules, events) {
   const p = rules.points, b = rules.bonus, po = rules.playoffs;
   const bon = [["win", b.win], ["pole", b.pole], ["leading a lap", b.led], ["most laps led", b.mostLed], ["fastest lap", b.fastLap]].filter(x => x[1]).map(([k, v]) => `${num(v)} for ${k}`);
-  let h = `<div class="rules"><p><b>Points:</b> ${p.source === "iracing" ? "iRacing's league points for each race." : p.source === "field" ? "One point per car that completed a lap for 1st, one less for each place after, down to 1 for the last of them; a car with 0 laps scores nothing (the more cars, the more 1st is worth)." : `by finishing position: ${p.table.map((v, i) => `P${i + 1} ${v}`).join(", ")}${p.others ? `; every other finisher ${p.others}` : ""}${p.zeroLaps ? "; a car with 0 laps scores nothing" : ""}.`}</p>`;
-  if (rules.qualifying.length) h += `<p><b>Qualifying points:</b> by starting spot${rules.byClass ? " (in the class, in multi-class races)" : ""}: ${rules.qualifying.map((v, i) => `P${i + 1} ${v}`).join(", ")}.</p>`;
+  let h = `<div class="rules"><p><b>Points:</b> ${p.source === "iracing" ? "iRacing's league points for each race." : p.source === "field" ? "One point per car that completed a lap for 1st, one less for each place after, down to 1 for the last of them; a car with 0 laps scores nothing (the more cars, the more 1st is worth)." : `by finishing position.${p.others ? ` Every other finisher scores ${p.others}.` : p.table.length ? ` Places after ${nthPlace(p.table.length)} score nothing.` : ""}${p.zeroLaps ? " A car with 0 laps scores nothing." : ""}`}</p>${p.source === "table" ? pointsGrid(p.table) : ""}`;
+  if (rules.qualifying.length) h += `<p><b>Qualifying points:</b> by starting spot${rules.byClass ? " (in the class, in multi-class races)" : ""}. Places after ${nthPlace(rules.qualifying.length)} get none.</p>${pointsGrid(rules.qualifying)}`;
   if (bon.length) h += `<p><b>Bonus points:</b> ${bon.join(", ")}.</p>`;
   h += `<p><b>Positions:</b> ${rules.byClass ? "by class in multi-class races" : "overall"}. <b>Ties:</b> ${rules.ties === "wins" ? "more wins, then better finishes" : "drivers level on points share the position"}.</p>`;
   if (rules.drops) h += `<p><b>Drop weeks:</b> each driver's ${rules.drops} worst race${rules.drops === 1 ? "" : "s"} ${po.enabled ? "of the regular season " : ""}don't count.</p>`;

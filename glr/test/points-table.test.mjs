@@ -28,7 +28,11 @@ test("the rules form saves the box, the Rules tab says so, and the overlay can r
   assert.equal((await s.json("/api/series/test-cup/points")).source, "iracing");
   const r = await s.post("/test-cup/rules", { source: "table", table: VSPEED.join(", "), others: "0", zero_laps: "on", b_led: "1", b_mostLed: "1" });
   assert.notEqual(r.status, 500);
-  assert.match(text((await s.page("/test-cup/rules")).html), /P1 46, P2 42, P3 41.*; a car with 0 laps scores nothing\./);
+  // the Rules tab shows the table as a grid, one box per place
+  const tab = (await s.page("/test-cup/rules")).html;
+  assert.match(text(tab), /Points: by finishing position\. Places after 43rd score nothing\. A car with 0 laps scores nothing\. 1st 46 2nd 42 3rd 41 4th 40 /);
+  assert.match(text(tab), / 11th 33 12th 32 13th 31 .* 43rd 1 /);
+  assert.equal(tab.split('<div class="pg">')[1].split("</div>")[0].split("<span>").length - 1, 43);
   const api = await s.json("/api/series/test-cup/points");
   assert.equal(api.source, "table");
   assert.deepEqual(api.table.slice(0, 4), [46, 42, 41, 40]);
@@ -106,7 +110,8 @@ test("the Rules form saves qualifying points; the Rules tab, the race's page and
   await s.post("/test-cup/rules", { source: "table", table: "350, 320, 300", others: "10", qualifying: "35, 32", count: "1000" });
   assert.deepEqual((await s.json("/api/series/test-cup/points")).qualifying, [35, 32]);
   const rules = (await s.page("/test-cup/rules")).html;
-  assert.match(text(rules), /Qualifying points: by starting spot: P1 35, P2 32\./);
+  assert.match(text(rules), /Points: by finishing position\. Every other finisher scores 10\. 1st 350 2nd 320 3rd 300 /);
+  assert.match(text(rules), /Qualifying points: by starting spot\. Places after 2nd get none\. 1st 35 2nd 32 /);
   assert.match(rules, /name="qualifying" value="35, 32"/);
   assert.ok(rules.indexOf('name="qualifying"') < rules.indexOf("Bonus points (each race)"), "the box is in the Points section");
   const race = text((await s.page("/results/1000")).html);

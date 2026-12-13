@@ -132,6 +132,22 @@ test("the GLR theme has a Dark switch that's remembered", async () => {
   assert.ok(!(await s.page("/")).html.includes('id="modeSw"'));
 });
 
+test("a race's page has Stewards' report and File a protest buttons under its heading", async () => {
+  const s = await seeded(2);
+  let html = (await s.page("/results/1001")).html;
+  const acts = h => h.split('<p class="racts">')[1].split("</p>")[0];
+  assert.ok(html.indexOf('<p class="racts">') < html.indexOf("<table"), "the buttons come before the results table");
+  assert.ok(acts(html).includes('<a class="btn ghost" href="/results/1001/stewards">Stewards\' report</a>'));
+  assert.ok(acts(html).includes('<a class="btn ghost" href="/results/1001/stewards#file">File a protest</a>'));
+  assert.ok(html.includes('id="file"') === false && (await s.page("/results/1001/stewards")).html.includes('<h2 id="file">File a protest</h2>'));
+  // with a decision on the race, the button says so; the line at the bottom is still there
+  await s.signIn();
+  await s.post("/results/1001/stewards", { action: "decide", cust: "103", kind: "warning", reason: "Blocking" });
+  html = (await s.page("/results/1001")).html;
+  assert.ok(acts(html).includes("Stewards' report · 1 decision</a>"));
+  assert.ok(html.includes('<p class="stw"><a href="/results/1001/stewards">Stewards\' report</a> · 1 decision'));
+});
+
 test("a driver files a protest and a steward decides it", async () => {
   const s = await seeded(2);
   // admin sets the race control role

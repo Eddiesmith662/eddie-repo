@@ -53,6 +53,7 @@ Each series has a Director tab, seen only by its Series Directors and Admins. "N
 
 ## Stewarding on the site
 Race Control stewards every series; Series Directors steward their own series. Some stewarding happens after the race, on the site.
+- Getting to a race's stewards' report, or filing a protest: every race's results page has two buttons under its heading, "Stewards' report" (it shows how many decisions there are) and "File a protest". File a protest goes to the form on the stewards' report; the driver has to be signed in and to have raced in that race.
 - Protests in the header lists open protests and recently closed ones.
 - Who can see a protest: only the stewards (Race Control, the series' Series Directors, Admins and the site owner) and the two drivers in it, the one who filed it and the one it's against. Other drivers and people who aren't signed in see no protests on a race's stewards' report. What was written in the protest is shown only to the stewards and the driver who filed it. The stewards' decisions are still shown to everyone.
 - Decide a protest: open it (it's on the race's stewards' report) > Decide this protest: driver, decision (no action, warning, points, positions, time, disqualified, or an in-race penalty) and reason. Or Close it without a decision (filed by mistake, duplicate). Closed protests can be reopened.
