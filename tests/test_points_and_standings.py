@@ -73,6 +73,40 @@ class LivePoints(unittest.TestCase):
         self.assertEqual([r["name"] for r in out["rows"]], ["Test Bravo", "Test Alpha"])
         self.assertEqual(out["rows"][0]["cut"], "CHAMP")
 
+    # Dec 14, 2026, the ARCA finale: the four title contenders are marked gold in the ticker
+    FOUR = [[], [], [{"seed": 1, "num": "10", "name": "Test Alpha"}, {"seed": 2, "num": "20", "name": "Test Bravo"},
+                     {"seed": 3, "num": "30", "name": "Test Charlie"}, {"seed": 4, "num": "40", "name": "Test Delta"}], []]
+
+    def field(self):
+        cars = [car("77", "Test Newcomer", 1), car("20", "Test Bravo", 2), car("10", "Test Alpha", 3),
+                car("40", "Test Delta", 4), car("30", "Test Charlie", 5)]
+        for k, c in enumerate(cars):
+            c["idx"] = k + 1
+        return cars
+
+    def test_championship_4_cars_for_the_ticker(self):
+        got = livepoints.champ4_cars(live(self.field()), {"playoff": True, "round": 2}, STANDINGS, self.FOUR)
+        self.assertEqual(sorted(got), [2, 3, 4, 5])            # the four, not the leader who isn't one of them
+
+    def test_championship_4_cars_before_the_race_too(self):
+        # practice and qualifying: the ticker is up there as well
+        lv = dict(live(self.field(), state=1), isRace=False)
+        self.assertEqual(sorted(livepoints.champ4_cars(lv, {"playoff": True, "round": 2}, STANDINGS, self.FOUR)), [2, 3, 4, 5])
+
+    def test_championship_4_cars_without_standings(self):
+        got = livepoints.champ4_cars(live(self.field()), {"playoff": True, "round": 2}, {"header": [], "rows": []}, self.FOUR)
+        self.assertEqual(sorted(got), [2, 3, 4, 5])
+
+    def test_no_cars_marked_in_any_other_stage(self):
+        lv = live(self.field())
+        self.assertEqual(livepoints.champ4_cars(lv, {"playoff": False, "round": 2}, STANDINGS, self.FOUR), [])   # no playoffs
+        self.assertEqual(livepoints.champ4_cars(lv, {"playoff": True, "round": 1}, STANDINGS, self.FOUR), [])    # Round of 8
+        self.assertEqual(livepoints.champ4_cars(lv, {"playoff": True, "round": 2}, STANDINGS, [[], [], [], []]), [])
+
+    def test_a_driver_left_out_by_hand_is_not_marked(self):
+        got = livepoints.champ4_cars(live(self.field()), {"playoff": True, "round": 2}, STANDINGS, self.FOUR, excluded={"testalpha"})
+        self.assertEqual(sorted(got), [2, 4, 5])
+
     def test_no_standings_says_so(self):
         out = livepoints.compute(live([]), CFG, {"header": [], "rows": []})
         self.assertFalse(out["ok"])

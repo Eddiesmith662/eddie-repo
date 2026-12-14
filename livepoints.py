@@ -165,6 +165,33 @@ def _score(live, cfg, header, srows, excluded, counted=False, ids=None):
     return people, racing
 
 
+def champ4_cars(live, cfg, standings_data, bracket=None, excluded=None):
+    """The cars of the Championship 4, for the ticker's gold rows (Dec 14, 2026, the ARCA finale): the idx of each car
+    in this session whose driver is in the bracket's final round. Empty unless the series is in the Championship 4
+    (playoff mode, round 2, as compute() works it out). Any session, so the four are marked in practice and
+    qualifying too. Drivers are matched to cars the way live points does it (iRacing ID, name, then car number)."""
+    cfg = dict(DEFAULTS, **(cfg or {}))
+    if not cfg.get("playoff") or not live.get("connected"):
+        return []
+    rounds = (bracket or [[], [], [], []]) + [[]] * 4
+    r = cfg.get("round") if cfg.get("round") in (0, 1, 2) else max((k for k in range(3) if rounds[k]), default=None)
+    if r != 2 or not rounds[2]:
+        return []
+    excluded = set(excluded or ())
+    header, srows = standings_data.get("header") or [], standings_data.get("rows") or []
+    if _col(header, "driver") < 0:
+        header, srows = ["Driver"], []              # no standings loaded: the bracket's names against the cars
+    people, _ = _score(live, cfg, header, srows, excluded, ids=standings_data.get("ids"))
+    people = [p for p in people if not p.get("excl")]
+    out = []
+    for e in rounds[2]:
+        p = _find(people, e.get("name"), e.get("num"))
+        idx = ((p or {}).get("car") or {}).get("idx")
+        if idx is not None and idx not in out:
+            out.append(idx)
+    return out
+
+
 def compute(live, cfg, standings_data, bracket=None, excluded=None):
     """Returns what the live points graphic and the control panel show (see the module notes).
     excluded: name keys (letters only, lower case) of drivers left out by hand on the Standings tab, e.g. not eligible

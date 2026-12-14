@@ -173,6 +173,14 @@
   .row.focus .bg { background: rgba(255,13,64,.30); }
   .row.focus .pos { background: var(--red); }
   .row.focus .num { color: #fff; }
+  /* Championship 4: the four title contenders in gold (the gold of the CHAMP mark on live points). The camera car's
+     red still wins on its own row, with the gold bar kept. */
+  .row.c4 .bg { background: #4a3a06; box-shadow: inset 4px 0 0 #f5c542; }
+  .row.c4.alt .bg { background: #413305; }
+  .row.c4 .pos { background: #f5c542; color: #2a1d00; }
+  .row.c4 .num { color: #f5c542; }
+  .row.c4.focus .bg { background: rgba(255,13,64,.30); }
+  .row.c4.focus .pos { background: var(--red); color: #fff; box-shadow: inset 4px 0 0 #f5c542; }
   .row.out { opacity: .55; }
   /* class header (ticker grouped by class) */
   .chdr { position: absolute; left: 0; right: 0; height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px 0 10px;
@@ -1017,6 +1025,7 @@ function renderTower() {
     el.classList.toggle('inpit', !!c.pit);
     el.classList.toggle('out', !c.onTrack);
     el.classList.toggle('mb', meatOn(c));
+    el.classList.toggle('c4', (L.champ4 || []).includes(c.idx));
     el.children[1].textContent = S.classFilter || multi ? c.classPos : c.pos;
     el.children[2].style.background = multi ? (c.clsColor || 'transparent') : 'transparent';
     el.children[3].textContent = c.num;

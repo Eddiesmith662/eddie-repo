@@ -1979,6 +1979,11 @@ def process_reading(live):
                                                 standings.bracket_snapshot(), standings.excluded_keys())
     except Exception as e:      # live points must never stop the overlay
         diag.error("Live points error: %r" % (e,), e)
+    try:                        # the Championship 4's cars, gold in the ticker
+        live["champ4"] = livepoints.champ4_cars(live, STATE.settings.get("livePoints"), standings.data_snapshot(),
+                                                standings.bracket_snapshot(), standings.excluded_keys())
+    except Exception as e:
+        diag.error("Championship 4 ticker error: %r" % (e,), e)
     try:
         recap.update(live)
     except Exception as e:      # the race recap must never stop the overlay

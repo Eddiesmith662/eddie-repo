@@ -97,6 +97,24 @@ class TickerComesBack(unittest.TestCase):
         # ticker's own check is still underneath and says it the old way when it is the one that finds it.
         self.assertTrue(any("Ticker up with its lap line hidden" in m or "Ticker › sub: left hidden after coming on" in m for m in logged), logged)
 
+    def test_the_championship_4_rows_are_gold(self):
+        # Dec 14, 2026, the ARCA finale: the four title contenders stand out in the ticker; nobody else does
+        live = dict(server.STATE.live)
+        four = [c["idx"] for c in sorted(live["cars"], key=lambda c: c.get("pos") or 999) if c.get("pos")][1:9:2]
+        try:
+            server.STATE.set_live(dict(live, champ4=four))
+            self.ticker(True)
+            self.page.wait_for_function("document.querySelectorAll('#tRows .row.c4').length === 4", timeout=5000)
+            gold = self.page.evaluate("[...document.querySelectorAll('#tRows .row.c4 .num')].map(e => e.textContent).sort()")
+            nums = sorted(str(c["num"]) for c in live["cars"] if c["idx"] in four)
+            self.assertEqual(gold, nums)
+            self.assertEqual(self.page.evaluate("getComputedStyle(document.querySelector('#tRows .row.c4 .pos')).backgroundColor"),
+                             "rgb(245, 197, 66)")
+            server.STATE.set_live(live)                        # no Championship 4: the ticker as it always was
+            self.page.wait_for_function("document.querySelectorAll('#tRows .row.c4').length === 0", timeout=5000)
+        finally:
+            server.STATE.set_live(live)
+
     def test_a_ticker_that_came_up_fine_is_left_alone(self):
         self.bring_up_stuck("")
         self.assertEqual(self.page.evaluate("document.querySelector('#tower .sub').getAttribute('style') || ''"), "")

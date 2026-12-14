@@ -12,3 +12,7 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
+
+Championship 4 in the ticker: when a series is in the Championship 4 (Standings tab: the season stage, with the four
+advanced into the bracket's final round), those four drivers' rows are gold in the ticker, in practice, qualifying and
+the race. Nothing to switch on, and in every other stage the ticker looks as it did.
