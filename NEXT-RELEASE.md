@@ -1,4 +1,4 @@
-# Next release: v1.5.60 (draft)
+# Next release: v1.5.61 (draft)
 
 The release notes for the next overlay release, built up as changes land. Producers see the notes in the black window
 when the update is offered (the first 25 lines), so each change gets one short paragraph in plain words: what's
@@ -12,6 +12,3 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
-
-Live timing, Replay button: the seconds it jumps back are now picked from a list (5, 10, 15, 30, 45 or 60 seconds) in
-place of a box to type in. A number typed before goes to the nearest choice.
