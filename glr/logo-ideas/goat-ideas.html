@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>GLR HUB logo ideas with the goat head</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:ital,wght@1,900&display=swap">
+<style>
+  :root{--red:#e5262c}
+  body{margin:0;font-family:Arial,Helvetica,sans-serif;width:960px}
+  .rowx{display:grid;grid-template-columns:1fr 1fr}
+  .cell{padding:18px 28px 28px;min-height:170px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+  .dark{background:#121214;color:#a2a2a9;--ink:#ececec;--plate:#1b1b1e}.light{background:#fff;color:#666;--ink:#141414;--plate:#f1f1f1}
+  .cap{font-size:13px;margin:0}
+  /* the goat head, cropped to its drawing: --s is its width */
+  .goat{display:block;width:var(--s);height:calc(var(--s)*.982);overflow:hidden;flex:none;position:relative}
+  .goat img{position:absolute;max-width:none;width:calc(var(--s)*1.529);left:calc(var(--s)*-.3028);top:calc(var(--s)*-.2722)}
+  .light .goat.ink img{filter:brightness(0)}
+  .t{font:italic 900 var(--f)/1 Roboto,sans-serif;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;color:var(--ink);padding-right:.08em}
+  .t span{color:var(--red)}
+  /* A: head, a red slash, the name; bottoms level */
+  .a{display:flex;align-items:center;gap:14px}
+  .a .slash{display:block;flex:none;width:7px;height:74px;background:var(--red);transform:skewX(-12deg);border-radius:2px;margin:0 4px}
+  /* B: stacked, with the league's name small underneath */
+  .b{display:inline-flex;flex-direction:column;align-items:center;gap:8px}
+  .b .tag{display:flex;align-items:center;gap:8px;font:700 10px/1 Arial,sans-serif;letter-spacing:.32em;color:var(--ink);text-transform:uppercase}
+  .b .tag::before,.b .tag::after{content:"";width:26px;height:2px;background:var(--red)}
+  /* C: the head in a red disc, speed lines behind it, then the name */
+  .c{display:flex;align-items:center;gap:14px}
+  .disc{width:var(--d);height:var(--d);border-radius:50%;background:var(--red);display:grid;place-items:center;flex:none}
+  .lines{display:flex;flex-direction:column;gap:9px;align-items:flex-end;margin-right:-6px}
+  .lines i{display:block;height:6px;border-radius:99px;background:var(--red);transform:skewX(-12deg);width:26px}.lines i:nth-child(2){width:18px}
+  /* D: icons */
+  .d{display:flex;align-items:flex-end;gap:16px}
+  .ico{width:var(--d);height:var(--d);border-radius:22%;display:grid;place-items:center;flex:none;position:relative;overflow:hidden}
+  .ico.red{background:var(--red)}.ico.plate{background:var(--plate)}
+  .ico.plate::after{content:"";position:absolute;left:0;right:0;bottom:0;height:9%;background:var(--red)}
+</style></head><body>
+<script>
+  const goat = (s, ink) => `<span class="goat${ink ? " ink" : ""}" style="--s:${s}px"><img src="goat-white.webp" alt=""></span>`;
+  const t = f => `<b class="t" style="--f:${f}px">GLR <span>HUB</span></b>`;
+  const ideas = [
+    ["A. Head, slash and name", `<div class="a">${goat(96, 1)}<i class="slash"></i>${t(56)}</div>`],
+    ["B. Stacked, with the league's name", `<div class="b">${goat(92, 1)}${t(44)}<span class="tag">Goat Locker Racing</span></div>`],
+    ["C. Head in a red disc", `<div class="c"><span class="lines"><i></i><i></i><i></i></span><span class="disc" style="--d:96px">${goat(62, 0)}</span>${t(54)}</div>`],
+    ["D. Icons, for a browser tab or Discord", `<div class="d"><span class="ico red" style="--d:96px">${goat(64, 0)}</span><span class="ico plate" style="--d:96px">${goat(62, 1)}</span><span class="ico red" style="--d:40px">${goat(27, 0)}</span><span class="ico plate" style="--d:40px">${goat(26, 1)}</span></div>`],
+  ];
+  document.body.insertAdjacentHTML("beforeend", ideas.map(([cap, h]) => `<div class="rowx">${["dark", "light"].map(m => `<div class="cell ${m}"><p class="cap">${cap}</p>${h}</div>`).join("")}</div>`).join(""));
+</script>
+</body></html>

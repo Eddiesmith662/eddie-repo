@@ -78,7 +78,7 @@ html.dark .st{color:#e3a54a}html.dark .st.good{color:#4cc36a}html.dark .st.bad{c
 header .brand img.on-dark,html.dark header .brand img.on-light{display:none}html.dark header .brand img.on-dark{display:block}
 html.dark .mode{background:#3a3a40}html.dark .mode .knob{transform:translateX(22px);background:#121214;color:#ffd76a}
 html.dark .mode svg:first-child{display:none}html.dark .mode svg:last-child{display:block}`,
-    brand: () => `<img class="on-light" src="${BASE}/theme/glr-logo.png" alt="Goat Locker Racing" width="93" height="56"><img class="on-dark" src="${BASE}/theme/glr-logo-dark.png" alt="Goat Locker Racing" width="93" height="56"><b class="hub">GLR <span>HUB</span></b>`,
+    brand: () => `<img class="on-light" src="${BASE}/theme/glrhub-logo-light.svg" alt="GLRHUB.APP" width="255" height="56"><img class="on-dark" src="${BASE}/theme/glrhub-logo-dark.svg" alt="GLRHUB.APP" width="255" height="56">`,
     // the site's name: in the header, and after each page's title in the browser tab ("ARCA standings · GLR HUB")
     name: "GLR HUB",
   },

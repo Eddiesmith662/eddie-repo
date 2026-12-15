@@ -107,10 +107,10 @@ test("schedule lines are added and results attach to the line they belong to", a
 
 test("the site theme can be changed by an admin", async () => {
   const s = await seeded(1);
-  assert.ok((await s.page("/")).html.includes("glr-logo.png"));          // GLR theme by default
+  assert.ok((await s.page("/")).html.includes("glrhub-logo-dark.svg"));  // GLR theme by default
   await s.signIn();
   await s.post("/settings", { theme: "vspeed" });
-  assert.ok(!(await s.page("/")).html.includes("glr-logo.png"));
+  assert.ok(!(await s.page("/")).html.includes("glrhub-logo-dark.svg"));
 });
 
 test("the GLR theme has a Dark switch that's remembered", async () => {
@@ -288,7 +288,15 @@ test("the GLR theme's site is called GLR HUB: in the header and the browser tab"
   const s = await seeded(1);
   const home = (await s.page("/")).html;
   assert.match(home, /<title>GLR HUB<\/title>/);
-  assert.match(home, /<b class="hub">GLR <span>HUB<\/span><\/b>/);
+  // the header shows the GLRHUB.APP logo (the goat head, a red slash and the name): one picture for dark mode, one for light
+  assert.match(home, /<a class="brand" href="\/"><img class="on-light" src="\/theme\/glrhub-logo-light\.svg" alt="GLRHUB\.APP" width="255" height="56"><img class="on-dark" src="\/theme\/glrhub-logo-dark\.svg" alt="GLRHUB\.APP" width="255" height="56"><\/a>/);
+  for (const f of ["glrhub-logo-dark.svg", "glrhub-logo-light.svg"]) {
+    const r = await s.go("/theme/" + f), svg = await r.text();
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-type"), "image/svg+xml");
+    assert.match(svg, /^<svg [^>]*aria-label="GLRHUB\.APP"/);
+    assert.ok(svg.length < 40000, "small enough to sit in the header of every page");
+  }
   assert.match((await s.page("/test-cup/standings")).html, /<title>Test Cup standings · GLR HUB<\/title>/);
   await s.signIn();
   await s.post("/settings", { theme: "vspeed" });                    // other leagues' theme: no GLR HUB

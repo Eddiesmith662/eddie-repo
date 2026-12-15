@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>crop the goat head</title><body style="background:#333;color:#fff;font-family:Arial">
+<pre id="o">working…</pre>
+<script type="module">
+const img = new Image(); img.src = "goat-white.webp"; await img.decode();
+const W = img.naturalWidth, H = img.naturalHeight, c = Object.assign(document.createElement("canvas"), { width: W, height: H }), x = c.getContext("2d");
+x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, W, H).data;
+let t = H, b = -1, l = W, r = -1;
+for (let y = 0; y < H; y++) for (let X = 0; X < W; X++) if (d[(y * W + X) * 4 + 3] > 8) { if (y < t) t = y; if (y > b) b = y; if (X < l) l = X; if (X > r) r = X; }
+const w = r - l + 1, h = b - t + 1;
+const save = async (name, colour, ow = w) => {
+  const oh = Math.round(ow * h / w), o = Object.assign(document.createElement("canvas"), { width: ow, height: oh }), g = o.getContext("2d");
+  g.imageSmoothingQuality = "high"; g.drawImage(img, l, t, w, h, 0, 0, ow, oh);
+  if (colour) { g.globalCompositeOperation = "source-in"; g.fillStyle = colour; g.fillRect(0, 0, ow, oh); }
+  const blob = await new Promise(ok => o.toBlob(ok, "image/png"));
+  return (await fetch("/save/" + name, { method: "PUT", body: blob })).status + " " + blob.size;
+};
+const out = { natural: [W, H], box: { l, t, w, h }, white: await save("goat-head-white.png", "#ffffff"), black: await save("goat-head-black.png", "#141414"),
+  // small copies for the site header (shown about 57 px wide; 240 px keeps it sharp on any screen)
+  smallWhite: await save("goat-head-white-240.png", "#ffffff", 240), smallBlack: await save("goat-head-black-240.png", "#141414", 240) };
+document.getElementById("o").textContent = JSON.stringify(out); window.result = out;
+</script></body>

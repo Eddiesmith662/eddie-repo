@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>GLRHUB.APP logo</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:ital,wght@1,900&display=swap">
+<style>
+  :root{--red:#e5262c;--ink:#ececec}
+  body{margin:0;font-family:Arial,Helvetica,sans-serif;width:960px;background:#121214;color:#a2a2a9}
+  .cell{padding:22px 34px 34px;display:flex;flex-direction:column;gap:18px;border-bottom:1px solid #2e2e33}
+  .cap{font-size:13px;margin:0}
+  /* the goat head, cropped to its drawing: --s is its width */
+  .goat{display:block;width:var(--s);height:calc(var(--s)*.982);overflow:hidden;flex:none;position:relative}
+  .goat img{position:absolute;max-width:none;width:calc(var(--s)*1.529);left:calc(var(--s)*-.3028);top:calc(var(--s)*-.2722)}
+  /* head, a red slash, then GLRHUB.APP as one word */
+  .logo{display:flex;align-items:center;gap:calc(var(--s)*.15)}
+  .logo .slash{display:block;flex:none;width:calc(var(--s)*.075);height:calc(var(--s)*.78);background:var(--red);transform:skewX(-12deg);border-radius:2px;margin:0 calc(var(--s)*.04)}
+  .t{font:italic 900 calc(var(--s)*.58)/1 Roboto,sans-serif;text-transform:uppercase;letter-spacing:.02em;white-space:nowrap;color:var(--ink);padding-right:.08em}
+  .t .hub{color:var(--red)}
+  .t .app.small{font-size:.62em;letter-spacing:.04em}
+  .t .app.dim{color:#a2a2a9}
+</style></head><body>
+<script>
+  const logo = (s, app) => `<div class="logo" style="--s:${s}px"><span class="goat"><img src="goat-white.webp" alt=""></span><i class="slash"></i><b class="t">GLR<span class="hub">HUB</span><span class="app ${app}">.APP</span></b></div>`;
+  const rows = [
+    ["1. GLR white, HUB red, .APP white, all one size", logo(120, "")],
+    ["2. The same, with .APP smaller", logo(120, "small")],
+    ["3. The same, with .APP smaller and grey", logo(120, "small dim")],
+    ["Idea 1 at header size", logo(56, "")],
+  ];
+  document.body.insertAdjacentHTML("beforeend", rows.map(([cap, h]) => `<div class="cell"><p class="cap">${cap}</p>${h}</div>`).join(""));
+</script>
+</body></html>
