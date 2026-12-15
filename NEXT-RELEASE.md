@@ -12,3 +12,6 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
+
+Live timing, Replay button: the seconds it jumps back are now picked from a list (5, 10, 15, 30, 45 or 60 seconds) in
+place of a box to type in. A number typed before goes to the nearest choice.
