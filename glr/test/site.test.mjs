@@ -357,6 +357,30 @@ test("a steward never decides a protest they're in, or about their own car; anot
   assert.equal(s.DB.raw.prepare("SELECT COUNT(*) AS n FROM decisions").get().n, 1);
 });
 
+test("a schedule line offers Upload results as soon as its start time has passed, not 4 hours later", async () => {
+  // Next Gen AM, Kansas, Dec 15, 2026: the race was over and the line had no link, because it waited 4 hours
+  const s = makeSite();
+  const et = ms => { const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(new Date(ms));
+    const g = t => p.find(x => x.type === t).value; return `${g("year")}-${g("month")}-${g("day")}, ${g("hour")}:${g("minute")} ${g("dayPeriod")}`; };
+  await s.signIn();
+  await s.addRace({ sub: 1000, date: new Date(Date.now() - 14 * 864e5).toISOString(), track: "First Oval" });
+  await s.post("/test-cup/schedule", { bulk: [`${et(Date.now() - 3600e3)}, Just Run Oval`, `${et(Date.now() + 3600e3)}, Soon Oval`, `${et(Date.now() - 7 * 864e5)}, Missed Oval`].join("\n") });
+  const row = (html, track) => (html.split("<tr>").find(r => r.includes(track)) || "").split("</tr>")[0];
+  let html = (await s.page("/test-cup/schedule")).html;
+  // started an hour ago: still the next race, and the file can go up now
+  assert.match(row(html, "Just Run Oval"), /Next race/);
+  assert.match(row(html, "Just Run Oval"), /Upload results<input type="file" accept="\.json,\.csv" data-sched="\d+" hidden>/);
+  assert.doesNotMatch(row(html, "Just Run Oval"), /Results not in yet/);
+  // not started yet: no link; a week old: asks for results, as before
+  assert.doesNotMatch(row(html, "Soon Oval"), /data-sched|Upload results/);
+  assert.match(row(html, "Missed Oval"), /Results not in yet<\/span>\s*<label class="up"/);
+  // someone who can't change the series never sees a link
+  s.cookie = "";
+  html = (await s.page("/test-cup/schedule")).html;
+  assert.doesNotMatch(html, /data-sched/);
+  assert.match(row(html, "Just Run Oval"), /Next race/);
+});
+
 test("the Schedule tab lists the season in order, first race to last, with past seasons folded away", async () => {
   const s = makeSite(), day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   await s.signIn();

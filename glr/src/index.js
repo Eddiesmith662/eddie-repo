@@ -800,10 +800,14 @@ function schedulePage(sr, rows, winners, user, msg = "", upName = "", reader = f
     else { cur.rows.push(r); if (r.season_id && !cur.season) { cur.season = r.season_id; cur.name = r.season_name || ""; } }
   }
   const next = up[0], firstLive = Math.max(0, blocks.findIndex(b => b.rows.some(r => up.includes(r))) >= 0 ? blocks.findIndex(b => b.rows.some(r => up.includes(r))) : blocks.length - 1);
+  // The Upload results link on a line. It shows as soon as the line's start time has passed, so the file can go up
+  // right after the race. The line itself stays "Next race" for 4 hours, and until Dec 2026 the link waited that long
+  // too (Next Gen AM, Kansas, Dec 15: listed for 8 PM Eastern, finished by 9:40, no link until midnight).
+  const upLink = r => `
+        <label class="up" title="The iRacing results file (JSON, or CSV with its original name)">Upload results<input type="file" accept=".json,.csv" data-sched="${r.id}" hidden></label><span class="ups"></span>`;
   const table = list => `<div class="wrap"><table><tr><th class="n">Race</th><th>When</th><th>Track</th><th>Layout</th><th>Length</th><th>Winner</th><th>Notes</th>${edit ? "<th></th>" : ""}</tr>` + list.map((r, i) => `<tr>
       <td class="n">${i + 1}</td><td>${r.subsession_id ? `<a href="${BASE}/results/${r.subsession_id}">${when(r.starts_at)}</a>` : when(r.starts_at)}</td><td>${esc(r.track)}${r === next ? ` <span class="cls">Next race</span>` : ""}</td><td>${esc(r.layout)}</td><td>${len(r)}</td>
-      <td>${r.subsession_id ? winnersHtml(winners.get(r.subsession_id) || []) + prov(r) : up.includes(r) ? "" : `<span class="tag">Results not in yet</span>${edit ? `
-        <label class="up" title="The iRacing results file (JSON, or CSV with its original name)">Upload results<input type="file" accept=".json,.csv" data-sched="${r.id}" hidden></label><span class="ups"></span>` : ""}`}</td>
+      <td>${r.subsession_id ? winnersHtml(winners.get(r.subsession_id) || []) + prov(r) : up.includes(r) ? (edit && Date.parse(r.starts_at) <= Date.now() ? upLink(r) : "") : `<span class="tag">Results not in yet</span>${edit ? upLink(r) : ""}`}</td>
       <td style="white-space:normal">${esc(r.notes)}</td>${del(r)}</tr>${edRow(r, 8)}`).join("") + `</table></div>`;
   const title = (b, i) => b.name || (!b.season && upName) || (i > 0 && !b.season ? "Next season" : "");
   const count = b => `${b.rows.length} race${b.rows.length === 1 ? "" : "s"}`;
