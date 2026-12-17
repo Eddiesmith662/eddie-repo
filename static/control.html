@@ -261,6 +261,13 @@
   .spcard .nm { font-size: 11px; letter-spacing: .4px; text-transform: uppercase; margin: 5px 0 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .spcard .bt { display: flex; gap: 4px; }
   .spcard .bt button { flex: 1; padding: 6px 4px; font-size: 13px; min-width: 0; }
+  /* driver cams (Race tab): who is in the VDO.Ninja room and whose car each camera is */
+  .camlist { margin-top: 10px; max-height: 260px; overflow-y: auto; }
+  .camlist .cr { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid #333; font-size: 14px; }
+  .camlist .cr .lb { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .camlist .cr .lb small { color: var(--dim); margin-left: 6px; }
+  .camlist .cr.none .lb { color: var(--yellow); }
+  .camlist .cr select { width: 150px; flex: 0 0 150px; padding: 5px 6px; font-size: 13px; }
   .lpmiss { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 10px; }
   .lpmiss .mi { display: inline-flex; align-items: center; gap: 6px; background: rgba(255,232,31,.08); border: 1px solid rgba(255,232,31,.35);
     border-radius: 4px; padding: 2px 4px 2px 8px; font-size: 12px; color: var(--yellow); }
@@ -540,6 +547,22 @@
     <p class="hint" id="prInfo" style="margin:0 0 10px">Fills in by itself when cars pit under caution.</p>
     <div class="row"><button class="vis" data-vis="prAir" data-vrole="show" id="prShow">Show</button><button class="vis" data-vis="prAir" data-vrole="hide" id="prHide">Hide</button><button id="prCapture">Capture now</button></div>
     <p class="hint tip">Cars appear as they leave pit road, with spots gained or lost. Stays up until Hide. "Capture now" starts one by hand (green-flag stops).</p>
+  </section>
+
+  <section id="camSec">
+    <h2><span class="t">Driver cams</span><span class="pill" id="camAir">HIDDEN</span></h2>
+    <p class="hint" id="camInfo" style="margin:0 0 10px">The drivers' webcams from your VDO.Ninja room. No sound.</p>
+    <div class="grid2">
+      <div><label>VDO.Ninja room (name or link)</label><input id="camRoom" autocomplete="off" spellcheck="false" placeholder="the link the drivers join with"></div>
+      <div><label>Room password (if any)</label><input id="camPass" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <label>Whole room</label>
+    <div class="row"><button class="vis" data-vis="camRoomAir" data-vrole="show" id="camRoomShow">Show room</button><button class="vis" data-vis="camRoomAir" data-vrole="hide" id="camRoomHide">Hide</button></div>
+    <label>One driver, in a small box</label>
+    <div class="row"><select id="camPipSel" title="Drivers in the race whose camera is in the room"></select><button class="vis" data-vis="camPipAir" data-vrole="show" id="camPipShow">Show</button><button class="vis" data-vis="camPipAir" data-vrole="hide" id="camPipHide">Hide</button></div>
+    <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;color:#ddd"><input type="checkbox" id="camFollow" style="width:auto"> Follow the car iRacing's camera is on</label>
+    <div class="camlist" id="camList"></div>
+    <p class="hint tip">Paste the link the drivers join with. The overlay page reads the names in the room and finds each one's car by the name they typed (their iRacing name works best) or a car number in it; set or change one in the list. "Show room" puts everyone up as a grid. The small box shows one driver with position, number and name: pick one, or follow iRacing's camera (the box folds away for a driver with no camera). The pictures take a few seconds to arrive after Show. Place and size the small box on the Layout tab. The overlay page must be open on the overlay's own PC as http://localhost:8765/overlay: VDO.Ninja doesn't work in a page opened by the PC's network address.</p>
   </section>
 
   <section id="podSec">
@@ -1438,6 +1461,62 @@ function podiumRender() {
   $('podInfo').textContent = [1, 2, 3].map(k => c(k) ? `${['', 'Winner', '2nd', '3rd'][k]}: #${c(k).num} ${c(k).name}` : '').filter(Boolean).join(' · ') ||
     'After the race: one place at a time, with the driver\'s starting position, laps led and fastest lap.';
 }
+/* ---------- driver cams (Race tab; cams.py) ---------- */
+let CAMS = { room: '', list: [], byIdx: {}, heard: false }, camFilled = '', camListKey = '', camSelKey = '';
+const camCmd = async body => { const r = await post('/api/cams', body); if (r.msg) toast(r.msg); return r; };
+$('camRoom').onchange = $('camPass').onchange = () => camCmd({ cmd: 'room', room: $('camRoom').value, password: $('camPass').value });
+$('camRoomShow').onclick = () => { if (!CAMS.room) return toast('Enter the VDO.Ninja room first'); set({ show: { cams: true } }); };
+$('camRoomHide').onclick = () => set({ show: { cams: false } });
+$('camPipSel').onchange = () => set({ camPip: { num: $('camPipSel').value } });
+$('camFollow').onchange = () => set({ camPip: { follow: $('camFollow').checked } });
+$('camPipShow').onclick = () => {
+  if (!CAMS.room) return toast('Enter the VDO.Ninja room first');
+  if (!$('camFollow').checked && !$('camPipSel').value) return toast('Nobody in the race has a camera in the room yet');
+  set({ show: { campip: true }, camPip: { num: $('camPipSel').value } });
+};
+$('camPipHide').onclick = () => set({ show: { campip: false } });
+$('camList').onchange = e => { const sel = e.target.closest('select[data-lb]'); if (sel) camCmd({ cmd: 'assign', label: sel.dataset.lb, num: sel.value }); };
+function camsRender() {
+  const cfg = (S && S.cams) || {}, pip = (S && S.camPip) || {}, list = CAMS.list || [], cars = (L && L.cars) || [];
+  const fillKey = (cfg.room || '') + '\n' + (cfg.password || '');
+  if (camFilled !== fillKey && document.activeElement !== $('camRoom') && document.activeElement !== $('camPass')) {
+    camFilled = fillKey; $('camRoom').value = cfg.room || ''; $('camPass').value = cfg.password || '';
+  }
+  if (document.activeElement !== $('camFollow')) $('camFollow').checked = !!pip.follow;
+  const matched = list.filter(g => g.idx != null);
+  // the small box's driver list: cars with a camera, in running order
+  const withCam = cars.filter(c => (CAMS.byIdx || {})[c.idx]).sort((a, b) => (a.pos || 999) - (b.pos || 999));
+  const selKey = withCam.map(c => c.num + c.name).join('|') + '#' + (pip.num || '');
+  if (camSelKey !== selKey && document.activeElement !== $('camPipSel')) {
+    camSelKey = selKey;
+    $('camPipSel').innerHTML = withCam.length ? withCam.map(c => `<option value="${esc(c.num)}" ${String(c.num) === String(pip.num) ? 'selected' : ''}>#${esc(c.num)} ${esc(c.name)}</option>`).join('')
+      : '<option value="">No cameras matched yet</option>';
+  }
+  $('camPipSel').disabled = !!pip.follow;
+  const camCar = cars.find(c => c.idx === L.camCarIdx), pipCar = pip.follow ? camCar : cars.find(c => String(c.num) === String(pip.num || ''));
+  const pipUp = !!S.show.campip && !!pipCar && !!(CAMS.byIdx || {})[pipCar.idx];
+  vis('camRoomAir', !!S.show.cams && !!CAMS.room);
+  vis('camPipAir', !!S.show.campip);
+  air('camAir', (!!S.show.cams && !!CAMS.room) || pipUp);
+  $('camInfo').textContent = !CAMS.room ? "The drivers' webcams from your VDO.Ninja room. No sound. Paste the room link to start."
+    : CAMS.address ? 'Driver cams need the overlay page opened on this PC as http://localhost:8765/overlay. It is open by another address, where VDO.Ninja does not work.'
+    : !CAMS.heard ? 'Waiting for the overlay page: open it in your broadcasting software (it reads the room).'
+    : !list.length ? 'Nobody is in the room yet.'
+    : `${list.length} in the room, ${matched.length} matched to a car` + (S.show.campip && !pipUp ? ' · small box waiting: ' + (pipCar ? '#' + pipCar.num + ' has no camera' : 'no driver') : '');
+  // everyone in the room, with their car: change it or set it by hand (kept by the name they typed)
+  const opts = cars.slice().sort((a, b) => String(a.num).localeCompare(String(b.num), undefined, { numeric: true }));
+  const key = JSON.stringify(list) + '#' + opts.map(c => c.num + c.name).join('|');
+  if (camListKey === key || $('camList').contains(document.activeElement)) return;
+  camListKey = key;
+  $('camList').innerHTML = list.map(g => {
+    const hand = g.how === 'hand';
+    return `<div class="cr ${g.idx == null ? 'none' : ''}"><span class="lb" title="${esc(g.label)}">${esc(g.label || '(no name typed)')}<small>${g.idx != null ? esc(g.how === 'number' ? 'by number' : hand ? 'set by hand' : '') : hand ? 'nobody (set by hand)' : 'no car found'}</small></span>` +
+      (g.label ? `<select data-lb="${esc(g.label)}"><option value="">${hand ? 'Automatic' : g.idx != null ? '#' + esc(g.num) + ' ' + esc(g.name) : 'Pick a car…'}</option>` +
+        (hand && g.idx != null ? `<option value="${esc(g.num)}" selected>#${esc(g.num)} ${esc(g.name)}</option>` : '') +
+        opts.filter(c => !(hand && g.idx === c.idx)).map(c => `<option value="${esc(c.num)}">#${esc(c.num)} ${esc(c.name)}</option>`).join('') +
+        `<option value="-" ${hand && g.idx == null ? 'selected' : ''}>Nobody (not a driver)</option></select>` : '') + '</div>';
+  }).join('');
+}
 /* ---------- race off pit road (Race tab) ---------- */
 let PR = {};
 $('prShow').onclick = () => { if (!(PR.list || []).length && !(PR.live || []).length) return toast('Nothing yet: cars appear as they come off pit road under caution'); set({ show: { pitrace: true, livepoints: false } }); };
@@ -2138,7 +2217,7 @@ function render() {
   const lsm = document.querySelector('.tile[data-k="logo"] small'), lst = S.logoStyle === 'straight' ? 'top left · straight' : 'top left · slanted';
   if (lsm && lsm.textContent !== lst) lsm.textContent = lst;
   if (S.gfx) { trackList(); }
-  gridRender(); nextRender(); livePointsRender(); sponsorRender(); pensRender(); rendersRender(); classRowsRender(); pitraceRender(); podiumRender();
+  gridRender(); nextRender(); livePointsRender(); sponsorRender(); pensRender(); rendersRender(); classRowsRender(); pitraceRender(); podiumRender(); camsRender();
   segOn('towerSeg', S.towerMode); segOn('ltSeg', S.lowerThirdMode);
   const replay = !!L.isReplay;
 
@@ -2330,7 +2409,7 @@ function connect() {
     const v = d.app && d.app.version;          // the program was updated: load the new page
     if (v) { if (window.__pageVer == null) window.__pageVer = v; else if (v !== window.__pageVer) return location.reload(); }
     LU = d.leagueUpload || LU; ACC = d.access || ACC; APP = d.app || APP; gateRender();
-    seriesUpdate(d.series); AN = d.announcer || AN; S = d.settings; PR = d.pitrace || PR; L = d.live; SD = d.standings; APP = d.app || APP; PEN = d.penalties || PEN; render(); if (SOLO && d.incidentsVer !== INC.ver) incFetch(); };
+    seriesUpdate(d.series); AN = d.announcer || AN; S = d.settings; PR = d.pitrace || PR; L = d.live; SD = d.standings; APP = d.app || APP; PEN = d.penalties || PEN; CAMS = d.cams || CAMS; render(); if (SOLO && d.incidentsVer !== INC.ver) incFetch(); };
   es.onerror = () => { es.close(); $('conn').textContent = 'Server offline'; $('dot').className = 'dot'; setTimeout(connect, 2000); };
 }
 connect();

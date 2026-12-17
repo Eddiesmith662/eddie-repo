@@ -1,0 +1,157 @@
+"""Driver cams on the real overlay page, in a browser (Playwright; skipped where it isn't installed).
+
+VDO.Ninja itself isn't used here: its address is answered by a small stand-in page that does the two things the overlay
+relies on (tried against the real site with a made-up room on Dec 16, 2026): it answers "who is in the room" with
+{address: the name the guest typed}, and a single guest's page says when its picture has arrived. So these tests need
+no internet and show nobody's camera. Made-up drivers only."""
+import threading
+import time
+import unittest
+
+import support  # noqa: F401  (first: throwaway data folder)
+import cams
+import replay
+import server
+
+STANDIN = """<!doctype html><body style="margin:0;background:#063"><script>
+const q = new URLSearchParams(location.search);
+addEventListener('message', e => { if (e.data && e.data.getStreamIDs) parent.postMessage({ streamIDs: %s, cib: e.data.cib }, '*'); });
+if (q.has('view')) setTimeout(() => parent.postMessage({ action: 'video-element-created', streamID: q.get('view') }, '*'), 150);
+</script>"""
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("playwright"), "Playwright isn't installed here")
+class DriverCams(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        live = None
+        for r, lv in replay.replay("talladega-2026-10-24-caution"):
+            live = lv
+            if lv.get("flag") == "green" and (lv.get("lap") or 0) >= 20:
+                break
+        order = [c for c in sorted(live["cars"], key=lambda c: c.get("pos") or 999) if c.get("pos")]
+        cls.a, cls.b, cls.nocam = order[2], order[6], order[0]
+        cls.a["name"], cls.b["name"], cls.nocam["name"] = "Test Alpha", "Test Bravo", "Test Nocam"
+        cls.live = dict(live, camCarIdx=cls.a["idx"])
+        cls.was = server.STATE.live, dict(server.STATE.settings.get("show") or {})
+        server.STATE.set_live(cls.live)
+        cams.command(server.STATE, {"cmd": "room", "room": "Test_Room1"})
+        cls.httpd = server.QuietServer(("127.0.0.1", 0), server.Handler)   # port 0: a free one, never 8765/8766
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        from playwright.sync_api import sync_playwright
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
+        cls.page = cls.browser.new_page(viewport={"width": 1920, "height": 1080})
+        room = json.dumps({"aaa111": "Test Alpha", "bbb222": "#%s" % cls.b["num"], "ccc333": "Race Director"})
+        cls.asked = []
+        def standin(route):
+            cls.asked.append(route.request.url)
+            route.fulfill(content_type="text/html", body=STANDIN % room)
+        cls.page.route("https://vdo.ninja/**", standin)
+        cls.page.goto("http://127.0.0.1:%d/overlay?preview" % cls.port)    # ?preview: not the broadcast copy
+        end = time.time() + 15
+        while time.time() < end and len(cams.roster()) < 3:
+            time.sleep(0.2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cams.command(server.STATE, {"cmd": "room", "room": ""})
+        cams.set_roster([])
+        server.STATE.update_settings({"camPip": dict(cams.PIP_DEFAULTS)})
+        server.STATE.set_live(cls.was[0])
+        server.STATE.settings["show"] = cls.was[1]
+
+    def setUp(self):
+        server.STATE.update_settings({"show": {"cams": False, "campip": False}, "camPip": {"num": "", "follow": False}})
+        server.STATE.set_live(self.live)
+        self.off("camroom")
+        self.off("campip")
+
+    def off(self, el, timeout=8000):
+        self.page.wait_for_function("id => document.getElementById(id).classList.contains('off')", arg=el, timeout=timeout)
+
+    def on(self, el, timeout=8000):
+        self.page.wait_for_function("id => !document.getElementById(id).classList.contains('off')", arg=el, timeout=timeout)
+
+    def src(self, el):
+        return self.page.evaluate("id => document.getElementById(id).getAttribute('src') || ''", el)
+
+    def test_the_page_reads_the_room_and_each_camera_finds_its_car(self):
+        got = {g["label"]: (g["num"], g["how"]) for g in cams.live_block(server.STATE.live, server.STATE.settings["cams"])["list"]}
+        self.assertEqual(got["Test Alpha"], (str(self.a["num"]), "name"))
+        self.assertEqual(got["#%s" % self.b["num"]], (str(self.b["num"]), "number"))
+        self.assertEqual(got["Race Director"], ("", ""))
+        self.assertIn("novideo", self.src("camdata"))           # names only: no pictures are received for this
+
+    def test_nothing_is_on_until_a_button_is_pressed(self):
+        time.sleep(1.5)
+        self.assertTrue(self.page.evaluate("document.getElementById('camroom').classList.contains('off') && document.getElementById('campip').classList.contains('off')"))
+
+    def test_a_hidden_small_box_lets_go_of_the_picture(self):
+        # kept for 15 s in case the same driver is wanted again, then nothing is received while it's off
+        server.STATE.update_settings({"show": {"campip": True}, "camPip": {"num": str(self.a["num"])}})
+        self.on("campip")
+        server.STATE.update_settings({"show": {"campip": False}})
+        self.off("campip")
+        self.assertIn("view=aaa111", self.src("camPipF"))
+        self.page.wait_for_function("document.getElementById('camPipF').getAttribute('src') === 'about:blank'", timeout=22000)
+
+    def test_the_whole_room_comes_on_and_lets_go_when_hidden(self):
+        server.STATE.update_settings({"show": {"cams": True}})
+        self.on("camroom")
+        self.assertIn("scene&room=Test_Room1", self.src("camRoomF"))
+        server.STATE.update_settings({"show": {"cams": False}})
+        self.off("camroom")
+        self.page.wait_for_function("document.getElementById('camRoomF').getAttribute('src') === 'about:blank'", timeout=6000)
+
+    def test_one_driver_in_the_small_box(self):
+        server.STATE.update_settings({"show": {"campip": True}, "camPip": {"num": str(self.a["num"])}})
+        self.on("campip")
+        self.assertIn("view=aaa111&solo&room=Test_Room1", self.src("camPipF"))
+        self.assertEqual(self.page.evaluate("[cpPos.textContent, cpNum.textContent, cpName.textContent]"),
+                         [str(self.a["pos"]), str(self.a["num"]), "T. ALPHA"])
+
+    def test_the_small_box_follows_the_camera_and_folds_away_for_a_driver_with_no_camera(self):
+        server.STATE.update_settings({"show": {"campip": True}, "camPip": {"follow": True}})
+        self.on("campip")
+        self.assertIn("view=aaa111", self.src("camPipF"))
+        server.STATE.set_live(dict(self.live, camCarIdx=self.b["idx"]))
+        self.page.wait_for_function("n => !document.getElementById('campip').classList.contains('off') && cpNum.textContent === n",
+                                    arg=str(self.b["num"]), timeout=10000)
+        self.assertIn("view=bbb222", self.src("camPipF"))
+        server.STATE.set_live(dict(self.live, camCarIdx=self.nocam["idx"]))
+        self.off("campip")
+
+    def test_the_small_box_stays_off_for_a_picked_driver_with_no_camera(self):
+        server.STATE.update_settings({"show": {"campip": True}, "camPip": {"num": str(self.nocam["num"])}})
+        time.sleep(2.5)
+        self.assertTrue(self.page.evaluate("document.getElementById('campip').classList.contains('off')"))
+
+    def test_never_any_sound(self):
+        server.STATE.update_settings({"show": {"cams": True, "campip": True}, "camPip": {"num": str(self.a["num"])}})
+        self.on("camroom")
+        self.on("campip")
+        asked = [u for u in self.asked if u.startswith("https://vdo.ninja/?")]
+        self.assertTrue(asked)
+        self.assertEqual([u for u in asked if "&noaudio" not in u], [])
+
+    def test_the_podium_takes_both_off(self):
+        server.STATE.update_settings({"show": {"cams": True, "campip": True}, "camPip": {"num": str(self.a["num"])}})
+        self.on("camroom")
+        self.on("campip")
+        try:
+            server.STATE.update_settings({"podium": {"show": 1, "t": int(time.time() * 1000)}})
+            self.off("camroom")
+            self.off("campip")
+        finally:
+            server.STATE.update_settings({"podium": {"show": 0, "t": int(time.time() * 1000)}})
+
+
+if __name__ == "__main__":
+    unittest.main()

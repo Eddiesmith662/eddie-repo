@@ -89,6 +89,27 @@
   }
   #league .tag.replay { background: var(--blue); color: #fff; }
 
+  /* ---------- Driver cams (cams.py, Dec 16 2026): the drivers' webcams from the league's VDO.Ninja room ----------
+     The room as a grid in a titled panel, and one driver in a small framed box with their position, number and name.
+     The pictures are VDO.Ninja's own pages in frames, always loaded muted. #camdata is the names-only connection to
+     the room (no video) that tells the overlay who is there. */
+  #camdata { position: absolute; left: 0; top: 0; width: 4px; height: 4px; border: 0; opacity: 0; pointer-events: none; }
+  #camroom iframe, #campip iframe { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; background: #0c0c0d; }
+  #camroom { left: 160px; top: 84px; width: 1600px; }
+  #camroom .h { height: 54px; background: var(--grey); display: flex; align-items: center; justify-content: space-between; padding: 0 22px;
+                font-size: 26px; letter-spacing: 1px; text-transform: uppercase; position: relative; }
+  #camroom .h::after { content: ""; position: absolute; left: 0; bottom: 0; height: 4px; width: 30%; background: var(--red); }
+  #camroom .h small { font-family: var(--light); font-weight: 300; font-size: 17px; letter-spacing: 2px; color: #ddd; }
+  #camroom .b { height: 900px; background: #0c0c0d; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #campip { right: 40px; top: 400px; width: 400px; box-shadow: 0 8px 28px rgba(0,0,0,.5); }
+  #campip .v { height: 225px; background: #0c0c0d; border-top: 4px solid var(--red); }
+  #campip .s { display: flex; align-items: stretch; height: 40px; font-size: 21px; }
+  #campip .s .p { width: 46px; background: var(--red); display: flex; align-items: center; justify-content: center; }
+  #campip .s .n { min-width: 46px; padding: 0 8px; background: var(--black); display: flex; align-items: center; justify-content: center; }
+  #campip .s .nm { flex: 1; background: var(--grey); display: flex; align-items: center; padding: 0 12px; text-transform: uppercase;
+                   letter-spacing: .4px; white-space: nowrap; overflow: hidden; }
+  #campip.sample .v { display: flex; align-items: center; justify-content: center; color: #888; font-family: var(--light); font-weight: 300; letter-spacing: 2px; }
+
   /* ---------- Timing tower ---------- */
   #tower { top: 120px; left: 40px; width: 292px; }   /* 292: the width Eddie asked for (Nov 7 2026, was 330) */
   #tower .head {
@@ -520,6 +541,9 @@
   <div class="gline"></div>
 </div>
 
+<iframe id="camdata" allow="autoplay" tabindex="-1" aria-hidden="true"></iframe>
+<div id="camroom" class="widget off"><div class="h"><span>Driver cams</span><small id="crSub"></small></div><div class="b"><iframe id="camRoomF" allow="autoplay" tabindex="-1"></iframe></div></div>
+<div id="campip" class="widget off"><div class="v"><iframe id="camPipF" allow="autoplay" tabindex="-1"></iframe></div><div class="s"><span class="p" id="cpPos"></span><span class="n" id="cpNum"></span><span class="nm" id="cpName"></span></div></div>
 <div id="podium" class="widget off"><img id="podImg" alt=""><div class="ptx"><div class="pn" id="podName"></div><div class="ps" id="podStats"></div></div></div>
 <div id="sponsor" class="widget off"><div class="pic"><img id="spImg" alt=""></div></div>
 <div id="flag" class="widget off"><div class="sw"></div><div class="tx" id="flagText"></div></div>
@@ -719,6 +743,17 @@ const IN = {
     shineOn(head, 650);
     return 500 + dur;
   },
+  camroom() {
+    anim(q('camroom', '.h'), wipeIn, { duration: 500 });
+    anim(q('camroom', '.b'), dropIn, { duration: 600, delay: 300 });
+    shineOn(q('camroom', '.h'), 500);
+    return 950;
+  },
+  campip() {
+    anim(q('campip', '.v'), dropIn, { duration: 450 });
+    anim(q('campip', '.s'), wipeIn, { duration: 400, delay: 250 });
+    return 700;
+  },
   lower(el) {
     anim(q('lower', '.p'), [{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,1.4,.4,1)' });
     anim(q('lower', '.n'), wipeIn, { duration: 400, delay: 150 });
@@ -862,6 +897,16 @@ const OUT = {
     anim(q('nextrace', '.h'), wipeOut, { duration: 450, delay: 550, easing: EASE_IN, fill: 'forwards' });
     anim(el, [{ boxShadow: '0 10px 40px rgba(0,0,0,.5)' }, { boxShadow: '0 10px 40px rgba(0,0,0,0)' }], { duration: 300, delay: 700, fill: 'forwards' });
     return 1000;
+  },
+  camroom() {
+    anim(q('camroom', '.b'), foldUp, { duration: 450, easing: EASE_IN, fill: 'forwards' });
+    anim(q('camroom', '.h'), wipeOut, { duration: 400, delay: 350, easing: EASE_IN, fill: 'forwards' });
+    return 780;
+  },
+  campip() {
+    anim(q('campip', '.s'), wipeOut, { duration: 300, easing: EASE_IN, fill: 'forwards' });
+    anim(q('campip', '.v'), foldUp, { duration: 350, delay: 150, easing: EASE_IN, fill: 'forwards' });
+    return 520;
   },
   board() {
     anim($('bCols'), foldUp, { duration: 550, easing: 'cubic-bezier(.5,0,.7,.4)', fill: 'forwards' });
@@ -1848,6 +1893,7 @@ const WIDGETS = {
   nextrace:  { name: 'Next broadcast', el: 'nextrace',   from: [960, 998] },
   penalty:   { name: 'Penalty box',    el: 'penalty',    from: [960, 34] },
   grid:      { name: 'Grid',           el: 'grid',       from: [960, 1010] },
+  campip:    { name: 'Driver cam',     el: 'campip',     from: [1880, 400] },
   standings: { name: 'Standings',      el: 'fStandings', from: [80, 100],   to: [410, 170],   s: 0.82, frame: true },
   info:      { name: 'Race info',      el: 'fAnalysis',  from: [1840, 960], to: [1880, 1040], s: 0.70, frame: true },
   team:      { name: 'Broadcast team', el: 'fTeam',      from: [995, 1000], to: [880, 1040], s: 0.72, frame: true },
@@ -1938,6 +1984,110 @@ function newVersion(d) {
   if (v === pageVer) return false;
   location.reload(); return true;
 }
+/* ---------- driver cams (cams.py): the league's VDO.Ninja room as a grid, and one driver in a small box ----------
+   Neither comes on by itself: Show room / Show for a driver on the Race tab. No sound, ever (&noaudio).
+   Tried Dec 16 2026 with a made-up room: these three addresses work inside a frame on this page, and the frame
+   answers getStreamIDs with { address: the name the guest typed }. */
+const VDO = 'https://vdo.ninja';
+let CAMS = { room: '', list: [], byIdx: {} };
+const CAM = { dataSrc: '', sent: '', sentAt: 0, roomSrc: '', roomTimer: 0, pipId: '', pipSrc: '', pipReady: false, pipAt: 0, pipSwapAt: 0, pipIdleAt: 0, pipLogged: '' };
+function camLink(kind, id) {
+  const c = (RAW && RAW.cams) || {};
+  const room = String(c.room || '').replace(/[^A-Za-z0-9_]/g, '');
+  if (!room) return '';
+  const view = kind === 'pip' ? 'view=' + String(id || '').replace(/[^A-Za-z0-9_]/g, '') + '&solo' : 'scene';
+  return VDO + '/?' + view + '&room=' + room + '&cleanoutput&noaudio' + (kind === 'data' ? '&novideo' : '') + (kind === 'room' ? '&showlabels' : '') +
+         (c.password ? '&password=' + encodeURIComponent(c.password) : '');
+}
+// who is in the room: asked every few seconds over the names-only connection, and told to the overlay program,
+// which finds each name's car (the broadcast copy and a preview copy both do this; they see the same room)
+// VDO.Ninja only works in a page the browser treats as safe: this page opened as http://localhost:8765/overlay on the
+// overlay's own PC. Opened by the PC's network address it can't read or show the room (tried Dec 16 2026), so the
+// frames stay empty and the control panel is told why.
+const CAM_OK = window.isSecureContext !== false;
+function camData() {
+  if (!CAM_OK) {
+    if (!LAYOUT_MODE && camLink('data') && Date.now() - CAM.sentAt > 20000) {
+      CAM.sentAt = Date.now();
+      fetch('/api/cams', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'address' }) }).catch(() => {});
+    }
+    return;
+  }
+  const src = LAYOUT_MODE ? '' : camLink('data');
+  if (CAM.dataSrc === src) return;
+  CAM.dataSrc = src; CAM.sent = '';
+  $('camdata').src = src || 'about:blank';
+}
+setInterval(() => { if (CAM.dataSrc) try { $('camdata').contentWindow.postMessage({ getStreamIDs: true, cib: 'vsp' }, VDO); } catch (e) {} }, 4000);
+addEventListener('message', e => {
+  if (e.origin !== VDO || !e.data || typeof e.data !== 'object') return;      // only VDO.Ninja's own frames
+  if (e.source === $('camdata').contentWindow && e.data.cib === 'vsp' && e.data.streamIDs && typeof e.data.streamIDs === 'object') {
+    const list = Object.entries(e.data.streamIDs).map(([id, label]) => ({ id: String(id), label: typeof label === 'string' ? label : '' }));
+    const key = JSON.stringify(list), now = Date.now();
+    if (key === CAM.sent && now - CAM.sentAt < 20000) return;                  // again every 20 s, so the program knows a page is still listening
+    CAM.sent = key; CAM.sentAt = now;
+    fetch('/api/cams', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'roster', list }) }).catch(() => {});
+  } else if (e.source === $('camPipF').contentWindow && (e.data.action === 'new-video-track-added' || e.data.action === 'video-element-created')) {
+    if (!CAM.pipReady) { CAM.pipReady = true; render(); }                       // the picture has arrived: the box can come on
+  }
+});
+function renderCamRoom() {
+  const src = camLink('room'), on = CAM_OK && !!S.show.cams && !!src && !LAYOUT_MODE, f = $('camRoomF');
+  if (on) {
+    clearTimeout(CAM.roomTimer); CAM.roomTimer = 0;
+    if (CAM.roomSrc !== src) { CAM.roomSrc = src; f.src = src; }
+    const n = (CAMS.list || []).length, sub = (S.raceName || '') + (n ? (S.raceName ? ' · ' : '') + n + (n === 1 ? ' CAM' : ' CAMS') : '');
+    if ($('crSub').textContent !== sub) $('crSub').textContent = sub;
+  } else if (CAM.roomSrc && !CAM.roomTimer) {
+    // once it has gone off, let go of the room's pictures: nothing is received while it isn't on screen
+    CAM.roomTimer = setTimeout(() => { CAM.roomTimer = 0; if (!(VIS.camroom && VIS.camroom.on)) { CAM.roomSrc = ''; f.src = 'about:blank'; } }, 1500);
+  }
+  show('camroom', on);
+}
+// the driver for the small box: the car picked on the Race tab, or the one iRacing's camera is on
+function camPipWant() {
+  const p = (RAW && RAW.camPip) || {}, cars = (L && L.cars) || [];
+  const c = p.follow ? cars.find(c => c.idx === L.camCarIdx) : cars.find(c => String(c.num) === String(p.num ?? ''));
+  return { c, id: (c && (CAMS.byIdx || {})[c.idx]) || '' };
+}
+function renderCamPip() {
+  const f = $('camPipF'), now = Date.now();
+  $('campip').classList.toggle('sample', LAYOUT_MODE);
+  if (LAYOUT_MODE) {                      // the Layout tab: the empty box with a sample name, to place and size it
+    const c = (L.cars || [])[0] || {};
+    $('cpPos').textContent = c.pos || 1; $('cpNum').textContent = c.num || '00'; $('cpName').textContent = tickerName(c.name || 'Sample Driver');
+    if (!q('campip', '.v span')) { f.style.display = 'none'; q('campip', '.v').insertAdjacentHTML('beforeend', '<span>DRIVER CAM</span>'); }
+    show('campip', true);
+    return;
+  }
+  const w = camPipWant(), want = CAM_OK && !!S.show.campip && !!w.id && !!camLink('pip', w.id);
+  if (want && CAM.pipId !== w.id) {
+    // another driver: fold the box away first, then load their picture; it comes back when the picture has arrived
+    if (VIS.campip && VIS.campip.on) { show('campip', false); CAM.pipSwapAt = now + 560; return; }
+    if (now < CAM.pipSwapAt) return;
+    CAM.pipId = w.id; CAM.pipReady = false; CAM.pipAt = now;
+  }
+  if (want) {
+    const src = camLink('pip', w.id);
+    if (CAM.pipSrc !== src) { CAM.pipSrc = src; f.src = src; CAM.pipReady = false; CAM.pipAt = now; }
+    CAM.pipIdleAt = 0;
+    if (!CAM.pipReady && now - CAM.pipAt > 8000) {      // no word from the picture: show the box anyway, and say so in the log
+      CAM.pipReady = true;
+      if (CAM.pipLogged !== w.id) { CAM.pipLogged = w.id; boardLog('Driver cam: no picture reported for #' + w.c.num + ' after 8 s; the box was shown anyway (' + navigator.userAgent + ')'); }
+    }
+    $('cpPos').textContent = w.c.pos || '';
+    $('cpNum').textContent = w.c.num;
+    const nm = tickerName(w.c.name); if ($('cpName').textContent !== nm) $('cpName').textContent = nm;
+    fitNames([$('cpName')]);
+  } else if (CAM.pipSrc) {
+    // off, or this driver has no camera: keep the picture for 15 s in case it's wanted again, then let go of it
+    if (!CAM.pipIdleAt) CAM.pipIdleAt = now;
+    if (now - CAM.pipIdleAt > 15000) { CAM.pipSrc = ''; CAM.pipId = ''; CAM.pipReady = false; f.src = 'about:blank'; }
+  }
+  show('campip', want && CAM.pipId === w.id && CAM.pipReady);
+}
+if (window.AnimGuard) AnimGuard.names.camroom = 'Driver cams';
+
 const SHOW_KEY = { logo: 'logo', league: 'league', tower: 'tower', lower: 'lowerthird', flag: 'flags', board: 'board', movers: 'movers' };
 
 /* ---------- layout mode (/overlay?layout=1): everything on screen with sample data, for positioning ---------- */
@@ -1976,14 +2126,14 @@ function render() {
   if (sponsorLive(RAW)) vis.lowerthird = false;   // driver info steps aside while a sponsor graphic is up
   const pod = podiumWant();
   if (pod) {   // the podium artwork covers the screen: the other graphics step aside, except the VSPEED logo, which stays
-    ['tower', 'lowerthird', 'movers', 'board', 'pitrace', 'livepoints', 'recap', 'conditions', 'telemetry'].forEach(k => vis[k] = false);
+    ['tower', 'lowerthird', 'movers', 'board', 'pitrace', 'livepoints', 'recap', 'conditions', 'telemetry', 'cams', 'campip'].forEach(k => vis[k] = false);
     vis.logo = true;   // the overlay's own logo (the artwork no longer has one baked in), in its usual spot
   }
   WIDGETS.logo.holder.style.zIndex = pod ? '30' : '';   // above the podium artwork while it's up
   S = Object.assign({}, RAW, { show: vis }, LAYOUT_MODE ? { lowerThirdMode: 'always' } : {});
   const realL = L;
   if (LAYOUT_MODE && !(L.connected && L.cars && L.cars.length)) L = sampleLive();
-  renderChrome(); renderTower(); renderLower(); renderTelem(); renderBoard(); renderMovers(); renderNext(); renderPitrace(); renderLivePoints(); renderPodium(); renderGfx(); renderGrid(); gridAward(); renderSponsor(); renderPenalty(); fsPreload();
+  renderChrome(); renderTower(); renderLower(); renderTelem(); renderBoard(); renderMovers(); renderNext(); renderPitrace(); renderLivePoints(); renderPodium(); renderGfx(); renderGrid(); gridAward(); renderSponsor(); renderPenalty(); fsPreload(); camData(); renderCamRoom(); renderCamPip();
   if (LAYOUT_MODE && FLAG_BANNERS) { const fl = $('flag'); Object.keys(FLAG_TEXT).forEach(k => fl.classList.toggle(k, k === 'green')); $('flagText').textContent = 'GREEN FLAG'; show('flag', true); } else renderFlag();
   L = realL;
 }
@@ -1992,7 +2142,7 @@ setInterval(render, 1000); // keeps time-based things (on-cut lower third, ducki
 function connect() {
   // ?p=overlay: the broadcast copy (not the Layout tab's preview or ?preview), so the setup checklist can tick it
   const es = new EventSource('/events' + (LAYOUT_MODE || /[?&]preview/.test(location.search) ? '' : '?p=overlay'));
-  es.onmessage = e => { const d = JSON.parse(e.data); if (newVersion(d)) return; RAW = d.settings; L = d.live; SD = d.standings; PEN = d.penalties; PR = d.pitrace || PR; render(); };
+  es.onmessage = e => { const d = JSON.parse(e.data); if (newVersion(d)) return; RAW = d.settings; L = d.live; SD = d.standings; PEN = d.penalties; PR = d.pitrace || PR; CAMS = d.cams || CAMS; render(); };
   es.onerror = () => { es.close(); setTimeout(connect, 2000); };
 }
 connect();

@@ -555,6 +555,8 @@ def save_zip(settings):
         if (safe.get("announcer") or {}).get("code"):            # nor the announcer feed's producer code (a key to the relay)
             show = announcer_show(safe["announcer"]["code"])
             safe["announcer"]["code"] = "(set for show %s, not included)" % show if show else "(set, not included)"
+        if (safe.get("cams") or {}).get("password"):             # nor the driver cam room's password
+            safe["cams"]["password"] = "(set, not included)"
         z.writestr("settings.json", json.dumps(safe, indent=2, default=str))
         try:
             for f in sorted(os.listdir(LOG_DIR)):

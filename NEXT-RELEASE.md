@@ -12,3 +12,10 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
+
+Driver cams (Race tab): the drivers' webcams from your VDO.Ninja room, on the overlay. Paste the link the drivers join
+with. "Show room" puts everyone up as a grid; the small box shows one driver with position, number and name, picked
+from a list or following iRacing's camera. The overlay finds each driver's car by the name they typed in the room
+(their iRacing name works best) or a car number in it, and you can set one by hand. No sound, and nothing comes on
+until you press Show. The room is kept per series. The overlay page must be open on the overlay's own PC as
+http://localhost:8765/overlay; place and size the small box on the Layout tab.

@@ -36,6 +36,7 @@ import diag
 import incidents
 import recap      # race recap: cautions and lead changes so far
 import pitrace
+import cams       # driver cams from a VDO.Ninja room (Race tab)
 import livepoints
 import profiles
 import stage      # the season stage: one setting the standings graphic, live points and the bracket work from
@@ -76,7 +77,11 @@ DEFAULT_SETTINGS = {
         "recap": False,        # race recap: cautions and lead changes so far, slides out from under the VSPEED logo (Race tab)
         "conditions": False,   # track conditions: sky, track and air temperature, the same bar as the race recap (Race tab)
         "telemetry": False,    # telemetry: the camera car's gear, RPM, speed and gap, rising over the bottom of the ticker (Race tab)
+        "cams": False,         # driver cams: the whole VDO.Ninja room as a grid (Race tab)
+        "campip": False,       # driver cams: one driver's camera in a small box (Race tab)
     },
+    "cams": copy.deepcopy(cams.DEFAULTS),         # driver cams: the VDO.Ninja room and cameras set by hand (per series)
+    "camPip": dict(cams.PIP_DEFAULTS),            # the driver in the small box: a car number, or follow iRacing's camera
     # live points: points per finishing place (P1 first), bonuses, cutoff line position and rows on the graphic
     "livePoints": copy.deepcopy(livepoints.DEFAULTS),
     # next broadcast box: text typed on the Prerace tab; logo = an image in data\logos ("" = none)
@@ -203,6 +208,7 @@ class State:
                            "penalties": dict(penalty_view(), hide=PEN["hide"], reasons=PEN_REASONS, now=time.time()),
                            "incidentsVer": incidents.STATE["ver"], "pitrace": pitrace.snapshot(), "series": profiles.summary(),
                            "announcer": announcer.status(), "leagueUpload": leagueupload.status(), "access": access.status(),
+                           "cams": cams.live_block(self.live, self.settings.get("cams")),
                            **({"raceControl": racecontrol.version()} if RC["on"] else {})})
 
     def defaults(self):
@@ -2307,6 +2313,9 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 diag.error("Could not save diagnostics: %r" % (e,), e)
                 return self.send_json({"ok": False, "error": str(e)})
+        if path == "/api/cams" and data.get("cmd") in ("roster", "address"):     # an overlay page's list of the VDO.Ninja room, every
+            ok, msg = cams.command(STATE, data)                     # few seconds: not a button press, so not logged
+            return self.send_json({"ok": ok, "msg": msg})
         if path.startswith("/api/"):
             ref = urlparse(self.headers.get("Referer") or "").path
             diag.action(path, data, "live timing" if ref.startswith("/timing") else "control panel" if ref.startswith("/control") or ref == "/" else ref or "",
@@ -2318,6 +2327,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if path == "/api/gfx":
             return self.send_json(gfx_command(data))
+        if path == "/api/cams":
+            ok, msg = cams.command(STATE, data)
+            return self.send_json({"ok": ok, "msg": msg})
         if path == "/api/reset":
             fresh = copy.deepcopy(DEFAULT_SETTINGS)
             with STATE.lock:   # keep the graphics folder and the layout

@@ -6,7 +6,8 @@ A profile holds:
     playoff bracket (with its round-win marks),
   - live points: the points table, bonuses, line, places and playoff mode,
   - the ticker header (race name) and the top-right league logo,
-  - the Next broadcast text and logo.
+  - the Next broadcast text and logo,
+  - the driver cams' VDO.Ninja room (cams.py), with the cameras set by hand.
 Race info, the broadcast team and the sponsor images are shared by every series and don't switch.
 
 Profiles live in data/profiles/<id>/ (settings.json + a copy of that series' standings files), so updates never
@@ -32,6 +33,7 @@ import shutil
 import threading
 import time
 
+import cams
 import datafiles
 import glrsite
 import stage
@@ -39,7 +41,7 @@ import standings
 
 DIR = os.path.join(datafiles.DATA, "profiles")
 INDEX = os.path.join(DIR, "index.json")
-SETTINGS_KEYS = ("livePoints", "raceName", "leagueLogo", "nextRace", "stage")       # settings.json keys that belong to a series
+SETTINGS_KEYS = ("livePoints", "raceName", "leagueLogo", "nextRace", "stage", "cams")   # settings.json keys that belong to a series
 CONFIG_KEYS = ("xtreme", "title", "cutoff", "logo", "logo_name", "logo_size", "excluded")   # standings/config.json keys that do
 STANDINGS_FILES = ("standings.json", "bracket.json")
 LOCK = threading.Lock()
@@ -133,6 +135,8 @@ def _load(pid):
     saved = _read(os.path.join(d, "settings.json"), {})
     # settings: replace these keys whole (a merge would keep the other series' leftovers, e.g. a longer points table)
     patch = {k: v for k, v in (saved.get("settings") or {}).items() if k in SETTINGS_KEYS}
+    if patch and "cams" not in patch:               # a series saved before driver cams (Dec 2026): no room, not the
+        patch["cams"] = json.loads(json.dumps(cams.DEFAULTS))       # room of the series that was loaded before it
     if patch:
         with _state.lock:
             for k, v in patch.items():
