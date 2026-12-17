@@ -117,7 +117,7 @@ class DriverCams(unittest.TestCase):
         self.assertIn("view=aaa111&solo&room=Test_Room1", self.src("camPipF"))
         self.assertIn("&cover", self.src("camPipF"))
         self.assertEqual(self.page.evaluate("[cpPos.textContent, cpNum.textContent, cpName.textContent]"),
-                         [str(self.a["pos"]), str(self.a["num"]), "T. ALPHA"])
+                         ["P%s" % self.a["pos"], str(self.a["num"]), "T. ALPHA"])     # P3, like the Driver info bar
 
     def test_the_small_box_follows_the_camera_and_folds_away_for_a_driver_with_no_camera(self):
         server.STATE.update_settings({"show": {"campip": True}, "camPip": {"follow": True}})

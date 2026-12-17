@@ -104,7 +104,7 @@
   #campip { right: 40px; top: 400px; width: 400px; box-shadow: 0 8px 28px rgba(0,0,0,.5); }
   #campip .v { height: 225px; background: #0c0c0d; border-top: 4px solid var(--red); }
   #campip .s { display: flex; align-items: stretch; height: 40px; font-size: 21px; }
-  #campip .s .p { width: 46px; background: var(--red); display: flex; align-items: center; justify-content: center; }
+  #campip .s .p { min-width: 52px; padding: 0 8px; background: var(--red); display: flex; align-items: center; justify-content: center; }   /* P7, like Driver info (Dec 17 2026) */
   #campip .s .n { min-width: 46px; padding: 0 8px; background: var(--black); display: flex; align-items: center; justify-content: center; }
   #campip .s .nm { flex: 1; background: var(--grey); display: flex; align-items: center; padding: 0 12px; text-transform: uppercase;
                    letter-spacing: .4px; white-space: nowrap; overflow: hidden; }
@@ -2071,7 +2071,7 @@ function renderCamPip() {
   $('campip').classList.toggle('sample', LAYOUT_MODE);
   if (LAYOUT_MODE) {                      // the Layout tab: the empty box with a sample name, to place and size it
     const c = (L.cars || [])[0] || {};
-    $('cpPos').textContent = c.pos || 1; $('cpNum').textContent = c.num || '00'; $('cpName').textContent = tickerName(c.name || 'Sample Driver');
+    $('cpPos').textContent = 'P' + (c.pos || 1); $('cpNum').textContent = c.num || '00'; $('cpName').textContent = tickerName(c.name || 'Sample Driver');
     if (!q('campip', '.v span')) { f.style.display = 'none'; q('campip', '.v').insertAdjacentHTML('beforeend', '<span>DRIVER CAM</span>'); }
     show('campip', true);
     return;
@@ -2091,7 +2091,7 @@ function renderCamPip() {
       CAM.pipReady = true;
       if (CAM.pipLogged !== w.id) { CAM.pipLogged = w.id; boardLog('Driver cam: no picture reported for #' + w.c.num + ' after 8 s; the box was shown anyway (' + navigator.userAgent + ')'); }
     }
-    $('cpPos').textContent = w.c.pos || '';
+    $('cpPos').textContent = w.c.pos ? 'P' + w.c.pos : '';
     $('cpNum').textContent = w.c.num;
     const nm = tickerName(w.c.name); if ($('cpName').textContent !== nm) $('cpName').textContent = nm;
     fitNames([$('cpName')]);
