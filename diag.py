@@ -555,7 +555,7 @@ def save_zip(settings):
         if (safe.get("announcer") or {}).get("code"):            # nor the announcer feed's producer code (a key to the relay)
             show = announcer_show(safe["announcer"]["code"])
             safe["announcer"]["code"] = "(set for show %s, not included)" % show if show else "(set, not included)"
-        if (safe.get("cams") or {}).get("password"):             # nor the driver cam room's password
+        if (safe.get("cams") or {}).get("password") not in (None, "", "false"):   # nor the driver cam room's password ("false" = encryption off, not a secret)
             safe["cams"]["password"] = "(set, not included)"
         z.writestr("settings.json", json.dumps(safe, indent=2, default=str))
         try:

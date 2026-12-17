@@ -156,6 +156,64 @@ class DriverCams(unittest.TestCase):
 
 
 @unittest.skipUnless(__import__("importlib").util.find_spec("playwright"), "Playwright isn't installed here")
+class ByNetworkAddress(unittest.TestCase):
+    """Dec 17, 2026: Eddie's vMix is on the production PC and loads the overlay from the iRacing PC by its network
+    address. A browser doesn't treat that page as safe, and VDO.Ninja then only works for a room used with
+    &password=false (tried against the real site). So: with that, the overlay loads the room there; without it, it
+    loads nothing and tells the control panel why. "overlay-pc" stands in for the network address."""
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = server.QuietServer(("127.0.0.1", 0), server.Handler)   # port 0: a free one, never 8765/8766
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        from playwright.sync_api import sync_playwright
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch(args=["--host-resolver-rules=MAP overlay-pc 127.0.0.1"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cams.command(server.STATE, {"cmd": "room", "room": ""})
+        cams.set_roster([])
+
+    def open(self):
+        page = self.browser.new_page(viewport={"width": 1920, "height": 1080})
+        asked = []
+        def standin(route):
+            asked.append(route.request.url)
+            route.fulfill(content_type="text/html", body=STANDIN % '{"aaa111": "Test Alpha"}')
+        page.route("https://vdo.ninja/**", standin)
+        page.goto("http://overlay-pc:%d/overlay?preview" % self.httpd.server_address[1])
+        self.assertFalse(page.evaluate("isSecureContext"))
+        return page, asked
+
+    def test_a_room_with_encryption_off_is_read(self):
+        cams.set_roster([], now=0)
+        cams.command(server.STATE, {"cmd": "room", "room": "https://vdo.ninja/?room=Test_Room1&password=false"})
+        page, asked = self.open()
+        end = time.time() + 15
+        while time.time() < end and not cams.roster():
+            time.sleep(0.2)
+        page.close()
+        self.assertEqual([g["label"] for g in cams.roster()], ["Test Alpha"])
+        self.assertTrue(asked and all("&password=false" in u for u in asked), asked)
+        self.assertFalse(cams.live_block({}, server.STATE.settings["cams"])["address"])
+
+    def test_a_room_with_encryption_on_loads_nothing_and_says_why(self):
+        cams.set_roster([], now=0)
+        cams.command(server.STATE, {"cmd": "room", "room": "Test_Room1", "password": ""})
+        page, asked = self.open()
+        end = time.time() + 10
+        while time.time() < end and not cams.live_block({}, server.STATE.settings["cams"])["address"]:
+            time.sleep(0.2)
+        page.close()
+        self.assertEqual(asked, [])
+        self.assertTrue(cams.live_block({}, server.STATE.settings["cams"])["address"])
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("playwright"), "Playwright isn't installed here")
 class OnTheLayoutTab(unittest.TestCase):
     """Dec 17, 2026: both driver cam graphics can be moved and sized on the Layout tab, like the others."""
     @classmethod

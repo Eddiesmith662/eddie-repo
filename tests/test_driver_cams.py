@@ -73,6 +73,15 @@ class Room(unittest.TestCase):
         self.assertEqual(cams.clean_room("  Test_Room1 "), "Test_Room1")
         self.assertEqual(cams.clean_room("https://vdo.ninja/?scene&room=Test_Room1"), "Test_Room1")
 
+    def test_a_pasted_link_with_encryption_off_is_noticed(self):
+        # Dec 17, 2026: vMix on another PC loads the overlay by a network address, where VDO.Ninja only works for a
+        # room used with &password=false. Pasting the drivers' link is enough to set that.
+        self.assertEqual(cams.link_password("https://vdo.ninja/?room=Test_Room1&password=false"), "false")
+        self.assertEqual(cams.link_password("https://vdo.ninja/?room=Test_Room1&pw=0"), "false")
+        self.assertEqual(cams.link_password("https://vdo.ninja/?room=Test_Room1&password=made-up"), "made-up")
+        self.assertIsNone(cams.link_password("https://vdo.ninja/?room=Test_Room1"))
+        self.assertIsNone(cams.link_password("Test_Room1"))
+
     def test_nothing_but_letters_digits_and_underscores_reaches_the_address(self):
         self.assertEqual(cams.clean_room('bad"room&x=<1>'), "badroomx1")
 
@@ -152,6 +161,15 @@ class RoomStaysWithItsSeries(unittest.TestCase):
         other = next(p["id"] for p in self.profiles.summary()["list"] if p["name"] == "Cams Test Blank")
         self.profiles.command({"cmd": "switch", "id": other})
         self.assertEqual(st.settings["cams"]["room"], "Other_Room")
+
+    def test_pasting_the_drivers_link_sets_the_room_and_encryption_off(self):
+        st = self.server.STATE
+        ok, msg = cams.command(st, {"cmd": "room", "room": "https://vdo.ninja/?room=Home_Room&password=false", "password": ""})
+        self.assertEqual((st.settings["cams"]["room"], st.settings["cams"]["password"]), ("Home_Room", "false"))
+        self.assertEqual(cams.live_block({}, st.settings["cams"])["join"], "https://vdo.ninja/?room=Home_Room&password=false")
+        cams.command(st, {"cmd": "room", "room": "Home_Room", "password": ""})     # typed again without it: encryption on
+        self.assertEqual(st.settings["cams"]["password"], "")
+        self.assertEqual(cams.live_block({}, st.settings["cams"])["join"], "https://vdo.ninja/?room=Home_Room")
 
     def test_no_room_takes_both_graphics_off(self):
         st = self.server.STATE

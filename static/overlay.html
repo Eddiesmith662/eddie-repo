@@ -2006,12 +2006,14 @@ function camLink(kind, id) {
 }
 // who is in the room: asked every few seconds over the names-only connection, and told to the overlay program,
 // which finds each name's car (the broadcast copy and a preview copy both do this; they see the same room)
-// VDO.Ninja only works in a page the browser treats as safe: this page opened as http://localhost:8765/overlay on the
-// overlay's own PC. Opened by the PC's network address it can't read or show the room (tried Dec 16 2026), so the
-// frames stay empty and the control panel is told why.
-const CAM_OK = window.isSecureContext !== false;
+// VDO.Ninja only works fully in a page the browser treats as safe: this page opened as http://localhost:8765/overlay
+// on the overlay's own PC. Opened by the PC's network address (vMix on another PC) it can't read or show the room
+// (tried Dec 16 2026), unless the room is used with encryption off (&password=false on everyone's link; tried Dec 17
+// 2026). Otherwise the frames stay empty and the control panel is told why.
+const camOk = () => window.isSecureContext !== false || ((RAW && RAW.cams) || {}).password === 'false';
 function camData() {
-  if (!CAM_OK) {
+  if (!camOk()) {
+    if (CAM.dataSrc) { CAM.dataSrc = ''; $('camdata').src = 'about:blank'; }
     if (!LAYOUT_MODE && camLink('data') && Date.now() - CAM.sentAt > 20000) {
       CAM.sentAt = Date.now();
       fetch('/api/cams', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'address' }) }).catch(() => {});
@@ -2046,7 +2048,7 @@ function renderCamRoom() {
     show('camroom', true);
     return;
   }
-  const src = camLink('room'), on = CAM_OK && !!S.show.cams && !!src && !LAYOUT_MODE, f = $('camRoomF');
+  const src = camLink('room'), on = camOk() && !!S.show.cams && !!src && !LAYOUT_MODE, f = $('camRoomF');
   if (on) {
     clearTimeout(CAM.roomTimer); CAM.roomTimer = 0;
     if (CAM.roomSrc !== src) { CAM.roomSrc = src; f.src = src; }
@@ -2074,7 +2076,7 @@ function renderCamPip() {
     show('campip', true);
     return;
   }
-  const w = camPipWant(), want = CAM_OK && !!S.show.campip && !!w.id && !!camLink('pip', w.id);
+  const w = camPipWant(), want = camOk() && !!S.show.campip && !!w.id && !!camLink('pip', w.id);
   if (want && CAM.pipId !== w.id) {
     // another driver: fold the box away first, then load their picture; it comes back when the picture has arrived
     if (VIS.campip && VIS.campip.on) { show('campip', false); CAM.pipSwapAt = now + 560; return; }

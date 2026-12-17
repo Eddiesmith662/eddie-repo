@@ -27,9 +27,12 @@ STALE = 60            # seconds without a report from an overlay page before the
 MAX_GUESTS = 80
 _LOCK = threading.Lock()
 _ROSTER = {"list": [], "at": 0.0}
-# VDO.Ninja only works inside a page the browser treats as safe: the overlay page opened on the overlay's own PC as
-# http://localhost:8765/overlay. Opened by the PC's network address (vMix on another PC) the room can't be read or
-# shown (tried Dec 16, 2026). Such a page says so, and the control panel tells the producer why nothing is listed.
+# VDO.Ninja only works fully inside a page the browser treats as safe: the overlay page opened on the overlay's own PC
+# as http://localhost:8765/overlay. Opened by the PC's network address (vMix on another PC, as Eddie's is) the room
+# can't be read or shown (tried Dec 16, 2026), because VDO.Ninja can't do its room encryption there. Two ways round
+# it: a room used with encryption off (&password=false on the drivers' link and everyone else's; tried Dec 17, 2026:
+# that works by a network address), or a Windows port forward so the page is localhost. A page that can't use the
+# room says so, and the control panel tells the producer why nothing is listed.
 _ADDRESS = {"at": 0.0}
 
 
@@ -48,6 +51,37 @@ def clean_room(text):
         except ValueError:
             pass
     return re.sub(r"[^A-Za-z0-9_]", "", text)[:64]
+
+
+def _password(text):
+    """A room password as typed. VDO.Ninja's "no encryption" (false, 0, off) is kept as "false"."""
+    text = str(text or "").strip()[:64]
+    return "false" if text.lower() in ("false", "0", "off") else text
+
+
+def link_password(text):
+    """The password in a pasted VDO.Ninja link (&password=, or its short forms &pw= and &p=), or None when what was
+    pasted has none. &password=false is how a room is used with encryption off."""
+    text = str(text or "")
+    if "?" not in text:
+        return None
+    try:
+        q = parse_qs(urlparse(text.strip()).query, keep_blank_values=True)
+    except ValueError:
+        return None
+    for k in ("password", "pw", "p"):
+        if k in q:
+            return _password(q[k][0])
+    return None
+
+
+def join_link(cfg):
+    """The link the drivers join with, for the control panel to show: the room, with &password=false when the room is
+    used with encryption off (a real password is not put in it)."""
+    room = clean_room((cfg or {}).get("room"))
+    if not room:
+        return ""
+    return "https://vdo.ninja/?room=%s%s" % (room, "&password=false" if (cfg or {}).get("password") == "false" else "")
 
 
 def set_roster(items, now=None):
@@ -145,10 +179,10 @@ def live_block(live, cfg, now=None):
     cfg = dict(DEFAULTS, **(cfg or {}))
     room = clean_room(cfg.get("room"))
     if not room:
-        return {"room": "", "list": [], "byIdx": {}, "heard": False, "address": False}
+        return {"room": "", "list": [], "byIdx": {}, "heard": False, "address": False, "join": ""}
     guests = match(roster(now), (live or {}).get("cars") or [], cfg.get("manual") or {})
     return {"room": room, "list": guests, "byIdx": {str(g["idx"]): g["id"] for g in guests if g["idx"] is not None},
-            "heard": heard(now), "address": wrong_address(now)}
+            "heard": heard(now), "address": wrong_address(now), "join": join_link(cfg)}
 
 
 def assign(cfg, label, num):
@@ -180,7 +214,8 @@ def command(state, d):
         return True, ""
     if cmd == "room":
         room = clean_room(d.get("room"))
-        state.update_settings({"cams": {"room": room, "password": str(d.get("password") or "")[:64]}})
+        pw = link_password(d.get("room"))           # a pasted link's own password wins over the box
+        state.update_settings({"cams": {"room": room, "password": _password(d.get("password")) if pw is None else pw}})
         if not room:                                # no room: nothing of it stays on screen
             state.update_settings({"show": {"cams": False, "campip": False}})
         return True, ("Room set: %s" % room) if room else "Driver cams are off: no room"

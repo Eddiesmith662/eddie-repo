@@ -556,13 +556,15 @@
       <div><label>VDO.Ninja room (name or link)</label><input id="camRoom" autocomplete="off" spellcheck="false" placeholder="the link the drivers join with"></div>
       <div><label>Room password (if any)</label><input id="camPass" autocomplete="off" spellcheck="false"></div>
     </div>
+    <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;color:#ddd" title="Needed when vMix or OBS is on a different PC from the overlay. Everyone must then join with the link shown below."><input type="checkbox" id="camNoEnc" style="width:auto"> Room is used with encryption off (&amp;password=false)</label>
+    <p class="hint" id="camJoin" style="margin:4px 0 0;user-select:all;word-break:break-all" hidden></p>
     <label>Whole room</label>
     <div class="row"><button class="vis" data-vis="camRoomAir" data-vrole="show" id="camRoomShow">Show room</button><button class="vis" data-vis="camRoomAir" data-vrole="hide" id="camRoomHide">Hide</button></div>
     <label>One driver, in a small box</label>
     <div class="row"><select id="camPipSel" title="Drivers in the race whose camera is in the room"></select><button class="vis" data-vis="camPipAir" data-vrole="show" id="camPipShow">Show</button><button class="vis" data-vis="camPipAir" data-vrole="hide" id="camPipHide">Hide</button></div>
     <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;color:#ddd"><input type="checkbox" id="camFollow" style="width:auto"> Follow the car iRacing's camera is on</label>
     <div class="camlist" id="camList"></div>
-    <p class="hint tip">Paste the link the drivers join with. The overlay page reads the names in the room and finds each one's car by the name they typed (their iRacing name works best) or a car number in it; set or change one in the list. "Show room" puts everyone up as a grid. The small box shows one driver with position, number and name: pick one, or follow iRacing's camera (the box folds away for a driver with no camera). The pictures take a few seconds to arrive after Show. Place and size both on the Layout tab. The overlay page must be open on the overlay's own PC as http://localhost:8765/overlay: VDO.Ninja doesn't work in a page opened by the PC's network address.</p>
+    <p class="hint tip">Paste the link the drivers join with. The overlay page reads the names in the room and finds each one's car by the name they typed (their iRacing name works best) or a car number in it; set or change one in the list. "Show room" puts everyone up as a grid. The small box shows one driver with position, number and name: pick one, or follow iRacing's camera (the box folds away for a driver with no camera). The pictures take a few seconds to arrive after Show. Place and size both on the Layout tab. vMix or OBS on a different PC from the overlay (the overlay page opened by a network address): VDO.Ninja only works there for a room used with encryption off. Tick the box and give the drivers the link it shows, with &amp;password=false; a room with it is a different room from the same name without it, so everyone has to use it.</p>
   </section>
 
   <section id="podSec">
@@ -1465,6 +1467,7 @@ function podiumRender() {
 let CAMS = { room: '', list: [], byIdx: {}, heard: false }, camFilled = '', camListKey = '', camSelKey = '';
 const camCmd = async body => { const r = await post('/api/cams', body); if (r.msg) toast(r.msg); return r; };
 $('camRoom').onchange = $('camPass').onchange = () => camCmd({ cmd: 'room', room: $('camRoom').value, password: $('camPass').value });
+$('camNoEnc').onchange = () => camCmd({ cmd: 'room', room: (S.cams || {}).room || $('camRoom').value, password: $('camNoEnc').checked ? 'false' : '' });
 $('camRoomShow').onclick = () => { if (!CAMS.room) return toast('Enter the VDO.Ninja room first'); set({ show: { cams: true } }); };
 $('camRoomHide').onclick = () => set({ show: { cams: false } });
 $('camPipSel').onchange = () => set({ camPip: { num: $('camPipSel').value } });
@@ -1480,8 +1483,14 @@ function camsRender() {
   const cfg = (S && S.cams) || {}, pip = (S && S.camPip) || {}, list = CAMS.list || [], cars = (L && L.cars) || [];
   const fillKey = (cfg.room || '') + '\n' + (cfg.password || '');
   if (camFilled !== fillKey && document.activeElement !== $('camRoom') && document.activeElement !== $('camPass')) {
-    camFilled = fillKey; $('camRoom').value = cfg.room || ''; $('camPass').value = cfg.password || '';
+    camFilled = fillKey; $('camRoom').value = cfg.room || ''; $('camPass').value = cfg.password === 'false' ? '' : cfg.password || '';
   }
+  const noEnc = cfg.password === 'false';
+  if (document.activeElement !== $('camNoEnc')) $('camNoEnc').checked = noEnc;
+  $('camPass').disabled = noEnc;
+  const join = noEnc && CAMS.join ? 'Drivers join with: ' + CAMS.join : '';
+  if ($('camJoin').textContent !== join) $('camJoin').textContent = join;
+  $('camJoin').hidden = !join;
   if (document.activeElement !== $('camFollow')) $('camFollow').checked = !!pip.follow;
   const matched = list.filter(g => g.idx != null);
   // the small box's driver list: cars with a camera, in running order
@@ -1499,7 +1508,7 @@ function camsRender() {
   vis('camPipAir', !!S.show.campip);
   air('camAir', (!!S.show.cams && !!CAMS.room) || pipUp);
   $('camInfo').textContent = !CAMS.room ? "The drivers' webcams from your VDO.Ninja room. No sound. Paste the room link to start."
-    : CAMS.address ? 'Driver cams need the overlay page opened on this PC as http://localhost:8765/overlay. It is open by another address, where VDO.Ninja does not work.'
+    : CAMS.address ? 'The overlay page is open by a network address, where VDO.Ninja only works for a room with encryption off: tick the box below and have everyone join with the link it shows.'
     : !CAMS.heard ? 'Waiting for the overlay page: open it in your broadcasting software (it reads the room).'
     : !list.length ? 'Nobody is in the room yet.'
     : `${list.length} in the room, ${matched.length} matched to a car` + (S.show.campip && !pipUp ? ' · small box waiting: ' + (pipCar ? '#' + pipCar.num + ' has no camera' : 'no driver') : '');
