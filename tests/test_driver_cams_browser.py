@@ -106,6 +106,7 @@ class DriverCams(unittest.TestCase):
         server.STATE.update_settings({"show": {"cams": True}})
         self.on("camroom")
         self.assertIn("scene&room=Test_Room1", self.src("camRoomF"))
+        self.assertIn("&cover", self.src("camRoomF"))           # pictures fill their tiles, no black bars (Dec 17, 2026)
         server.STATE.update_settings({"show": {"cams": False}})
         self.off("camroom")
         self.page.wait_for_function("document.getElementById('camRoomF').getAttribute('src') === 'about:blank'", timeout=6000)
@@ -114,6 +115,7 @@ class DriverCams(unittest.TestCase):
         server.STATE.update_settings({"show": {"campip": True}, "camPip": {"num": str(self.a["num"])}})
         self.on("campip")
         self.assertIn("view=aaa111&solo&room=Test_Room1", self.src("camPipF"))
+        self.assertIn("&cover", self.src("camPipF"))
         self.assertEqual(self.page.evaluate("[cpPos.textContent, cpNum.textContent, cpName.textContent]"),
                          [str(self.a["pos"]), str(self.a["num"]), "T. ALPHA"])
 
@@ -151,6 +153,57 @@ class DriverCams(unittest.TestCase):
             self.off("campip")
         finally:
             server.STATE.update_settings({"podium": {"show": 0, "t": int(time.time() * 1000)}})
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("playwright"), "Playwright isn't installed here")
+class OnTheLayoutTab(unittest.TestCase):
+    """Dec 17, 2026: both driver cam graphics can be moved and sized on the Layout tab, like the others."""
+    @classmethod
+    def setUpClass(cls):
+        cls.was = dict(server.STATE.settings.get("layout") or {})
+        cams.command(server.STATE, {"cmd": "room", "room": "Test_Room1"})
+        cls.httpd = server.QuietServer(("127.0.0.1", 0), server.Handler)   # port 0: a free one, never 8765/8766
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        from playwright.sync_api import sync_playwright
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
+        cls.page = cls.browser.new_page(viewport={"width": 1920, "height": 1080})
+        cls.asked = []
+        cls.page.route("https://vdo.ninja/**", lambda route: (cls.asked.append(route.request.url), route.abort()))
+        cls.page.goto("http://127.0.0.1:%d/overlay?layout=1&preview" % cls.httpd.server_address[1])
+        cls.page.wait_for_function("window.layoutInfo && layoutInfo().camroom && layoutInfo().camroom.rect && layoutInfo().camroom.rect.w > 2", timeout=10000)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cams.command(server.STATE, {"cmd": "room", "room": ""})
+        server.STATE.update_settings({"layout": {"camroom": None, "campip": None}})
+
+    def rect(self, wid):
+        return self.page.evaluate("id => layoutInfo()[id].rect", wid)
+
+    def test_both_are_listed_with_their_default_spots(self):
+        room, pip = self.rect("camroom"), self.rect("campip")
+        self.assertEqual((round(room["x"]), round(room["y"]), round(room["w"])), (160, 84, 1600))
+        self.assertEqual((round(pip["x"] + pip["w"]), round(pip["y"]), round(pip["w"])), (1880, 400, 400))
+        self.assertEqual(self.page.evaluate("[layoutInfo().camroom.name, layoutInfo().campip.name]"), ["Driver cams (room)", "Driver cam"])
+
+    def test_the_room_panel_moves_and_shrinks(self):
+        try:
+            server.STATE.update_settings({"layout": {"camroom": {"x": 1200, "y": 300, "s": 0.5}}})
+            self.page.wait_for_function("Math.round(layoutInfo().camroom.rect.w) === 800", timeout=5000)
+            r = self.rect("camroom")
+            self.assertEqual((round(r["x"] + r["w"] / 2), round(r["y"])), (1200, 300))    # its top middle is where it was put
+        finally:
+            server.STATE.update_settings({"layout": {"camroom": None}})
+            self.page.wait_for_function("Math.round(layoutInfo().camroom.rect.w) === 1600", timeout=5000)
+
+    def test_placing_them_shows_nobody_and_does_not_join_the_room(self):
+        time.sleep(1.5)
+        self.assertEqual(self.asked, [])
 
 
 if __name__ == "__main__":

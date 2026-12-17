@@ -108,6 +108,10 @@
   #campip .s .n { min-width: 46px; padding: 0 8px; background: var(--black); display: flex; align-items: center; justify-content: center; }
   #campip .s .nm { flex: 1; background: var(--grey); display: flex; align-items: center; padding: 0 12px; text-transform: uppercase;
                    letter-spacing: .4px; white-space: nowrap; overflow: hidden; }
+  /* on the Layout tab the room panel is see-through, and behind the other graphics, so they can still be placed */
+  #camroom.sample .b { background: rgba(12,12,13,.35); box-shadow: none; outline: 3px dashed #999; outline-offset: -3px; display: flex; align-items: center;
+                       justify-content: center; color: #ccc; font-family: var(--light); font-weight: 300; font-size: 40px; letter-spacing: 4px; }
+  #camroom.sample iframe { display: none; }
   #campip.sample .v { display: flex; align-items: center; justify-content: center; color: #888; font-family: var(--light); font-weight: 300; letter-spacing: 2px; }
 
   /* ---------- Timing tower ---------- */
@@ -1894,6 +1898,7 @@ const WIDGETS = {
   penalty:   { name: 'Penalty box',    el: 'penalty',    from: [960, 34] },
   grid:      { name: 'Grid',           el: 'grid',       from: [960, 1010] },
   campip:    { name: 'Driver cam',     el: 'campip',     from: [1880, 400] },
+  camroom:   { name: 'Driver cams (room)', el: 'camroom', from: [960, 84] },
   standings: { name: 'Standings',      el: 'fStandings', from: [80, 100],   to: [410, 170],   s: 0.82, frame: true },
   info:      { name: 'Race info',      el: 'fAnalysis',  from: [1840, 960], to: [1880, 1040], s: 0.70, frame: true },
   team:      { name: 'Broadcast team', el: 'fTeam',      from: [995, 1000], to: [880, 1040], s: 0.72, frame: true },
@@ -1996,7 +2001,7 @@ function camLink(kind, id) {
   const room = String(c.room || '').replace(/[^A-Za-z0-9_]/g, '');
   if (!room) return '';
   const view = kind === 'pip' ? 'view=' + String(id || '').replace(/[^A-Za-z0-9_]/g, '') + '&solo' : 'scene';
-  return VDO + '/?' + view + '&room=' + room + '&cleanoutput&noaudio' + (kind === 'data' ? '&novideo' : '') + (kind === 'room' ? '&showlabels' : '') +
+  return VDO + '/?' + view + '&room=' + room + '&cleanoutput&noaudio' + (kind === 'data' ? '&novideo' : '&cover') + (kind === 'room' ? '&showlabels' : '') +   // &cover: pictures fill their tiles (as Eddie's own vMix link does)
          (c.password ? '&password=' + encodeURIComponent(c.password) : '');
 }
 // who is in the room: asked every few seconds over the names-only connection, and told to the overlay program,
@@ -2032,6 +2037,15 @@ addEventListener('message', e => {
   }
 });
 function renderCamRoom() {
+  if (LAYOUT_MODE) {                      // the Layout tab: the empty panel, to place and size it (Dec 2026)
+    if (!$('camroom').classList.contains('sample')) {
+      $('camroom').classList.add('sample');
+      q('camroom', '.b').insertAdjacentHTML('beforeend', '<span>DRIVER CAMS: THE WHOLE ROOM</span>');
+      WIDGETS.camroom.holder.style.zIndex = '-1';
+    }
+    show('camroom', true);
+    return;
+  }
   const src = camLink('room'), on = CAM_OK && !!S.show.cams && !!src && !LAYOUT_MODE, f = $('camRoomF');
   if (on) {
     clearTimeout(CAM.roomTimer); CAM.roomTimer = 0;
@@ -2086,7 +2100,6 @@ function renderCamPip() {
   }
   show('campip', want && CAM.pipId === w.id && CAM.pipReady);
 }
-if (window.AnimGuard) AnimGuard.names.camroom = 'Driver cams';
 
 const SHOW_KEY = { logo: 'logo', league: 'league', tower: 'tower', lower: 'lowerthird', flag: 'flags', board: 'board', movers: 'movers' };
 
