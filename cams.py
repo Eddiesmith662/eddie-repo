@@ -6,6 +6,8 @@ name). The overlay page shows the room two ways, each on its own button (Race ta
   - one driver in a small framed box with their number, name and position (picture in picture), picked by hand or
     following the car iRacing's camera is on.
 There is never any sound: the pictures are loaded muted.
+The small box's driver is also on a page of its own, /drivercam (static/drivercam.html): just the camera, for its own
+browser input in vMix or OBS, always loaded so a cut to it is instant (Dec 17, 2026).
 
 How it knows whose camera is whose: with a shared link VDO.Ninja gives every guest a new address (stream ID) each time
 they join, so nothing can be typed in ahead. The overlay page keeps a names-only connection to the room (no video),

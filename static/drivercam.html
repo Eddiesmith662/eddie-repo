@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VSPEED driver cam</title>
+<!--
+  The driver cam on its own, for its own browser input in vMix or OBS (asked Dec 17, 2026).
+
+  The page is one driver's camera from the league's VDO.Ninja room and nothing else: no frame, no name, filling the
+  whole input, see-through when that driver has no camera in the room. The producer sizes it, crops it and cuts to it
+  in the broadcasting software. Which driver: the one picked on the Race tab's Driver cams box, or the car iRacing's
+  camera is on when "Follow" is ticked there: the same choice, and the same name matching (cams.py), as the overlay's
+  small box. Never any sound.
+
+  The camera is always loaded, whether or not the small box is on in the overlay, so a cut to this input is instant.
+  When the driver changes, the new camera is loaded behind the old one and swapped in once its picture has arrived,
+  so the input doesn't go empty in between.
+
+  Who is in the room comes from the overlay page (it keeps the names-only link to the room), so the overlay page has
+  to be open too, as it is in any broadcast.
+-->
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  iframe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0; }
+  iframe.on { opacity: 1; }
+</style>
+</head>
+<body>
+<iframe id="camA" allow="autoplay" tabindex="-1"></iframe>
+<iframe id="camB" allow="autoplay" tabindex="-1"></iframe>
+<script>
+/* report this page's errors to the overlay's log file (data/logs) */
+function say(msg) { try { navigator.sendBeacon('/api/clientlog', JSON.stringify({ page: 'driver cam', msg })); } catch (e) {} }
+addEventListener('error', e => say((e.message || 'error') + ' @' + (e.lineno || 0)));
+
+const VDO = 'https://vdo.ninja';
+const F = [document.getElementById('camA'), document.getElementById('camB')];
+let S = null, L = null, CAMS = { byIdx: {} };
+let live = -1;          // which of the two frames is showing (-1: neither)
+let load = -1;          // which is loading the next driver's camera (-1: none)
+const ID = ['', ''];    // the camera each frame holds
+let loadAt = 0, addressAt = 0, logged = '', pageVer = null;
+
+// VDO.Ninja only works fully in a page the browser treats as safe (localhost); by a network address it needs the
+// room used with encryption off (see cams.py and the Race tab's Driver cams box)
+const camOk = () => window.isSecureContext !== false || ((S && S.cams) || {}).password === 'false';
+function link(id) {
+  const c = (S && S.cams) || {}, room = String(c.room || '').replace(/[^A-Za-z0-9_]/g, '');
+  id = String(id || '').replace(/[^A-Za-z0-9_]/g, '');
+  if (!room || !id) return '';
+  return VDO + '/?view=' + id + '&solo&room=' + room + '&cleanoutput&noaudio&cover' + (c.password ? '&password=' + encodeURIComponent(c.password) : '');
+}
+function wanted() {
+  const p = (S && S.camPip) || {}, cars = (L && L.cars) || [];
+  const c = p.follow ? cars.find(c => c.idx === L.camCarIdx) : cars.find(c => String(c.num) === String(p.num ?? ''));
+  return (c && (CAMS.byIdx || {})[c.idx]) || '';
+}
+function drop(k) { if (k < 0) return; F[k].classList.remove('on'); if (ID[k]) { ID[k] = ''; F[k].src = 'about:blank'; } }
+function swap() {       // the loading frame's picture has arrived: show it, let go of the old one
+  if (load < 0) return;
+  const old = live;
+  live = load; load = -1;
+  F[live].classList.add('on');
+  drop(old);
+}
+function tick() {
+  if (!S) return;
+  const now = Date.now();
+  if (!camOk()) {
+    drop(live); drop(load); live = load = -1;
+    if ((S.cams || {}).room && now - addressAt > 20000) {
+      addressAt = now;
+      fetch('/api/cams', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'address' }) }).catch(() => {});
+    }
+    return;
+  }
+  const id = wanted();
+  const src = link(id);
+  if (!src) {                                   // nobody picked, or this driver has no camera: see-through
+    drop(live); drop(load); live = load = -1;
+    return;
+  }
+  if (live >= 0 && ID[live] === id && F[live].getAttribute('src') === src) { if (load >= 0) { drop(load); load = -1; } return; }   // already showing them
+  if (load >= 0 && ID[load] === id && F[load].getAttribute('src') === src) {
+    if (now - loadAt > 8000) {                  // no word from the picture: show it anyway, and say so in the log
+      if (logged !== id) { logged = id; say('Driver cam input: no picture reported after 8 s; shown anyway (' + navigator.userAgent + ')'); }
+      swap();
+    }
+    return;
+  }
+  // another driver: load their camera in the frame that isn't showing
+  if (load >= 0) drop(load);
+  load = live === 0 ? 1 : 0;
+  ID[load] = id; loadAt = now;
+  F[load].src = src;
+}
+addEventListener('message', e => {
+  if (e.origin !== VDO || !e.data || typeof e.data !== 'object') return;      // only VDO.Ninja's own frames
+  if (load >= 0 && e.source === F[load].contentWindow && (e.data.action === 'new-video-track-added' || e.data.action === 'video-element-created')) swap();
+});
+setInterval(tick, 500);
+
+function connect() {
+  const es = new EventSource('/events');
+  es.onmessage = e => {
+    const d = JSON.parse(e.data), v = d.app && d.app.version;
+    if (v) { if (pageVer === null) pageVer = v; else if (v !== pageVer) return location.reload(); }   // the program was updated
+    S = d.settings; L = d.live; CAMS = d.cams || CAMS; tick();
+  };
+  es.onerror = () => { es.close(); setTimeout(connect, 2000); };
+}
+connect();
+</script>
+</body>
+</html>

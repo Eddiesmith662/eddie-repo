@@ -563,8 +563,9 @@
     <label>One driver, in a small box</label>
     <div class="row"><select id="camPipSel" title="Drivers in the race whose camera is in the room"></select><button class="vis" data-vis="camPipAir" data-vrole="show" id="camPipShow">Show</button><button class="vis" data-vis="camPipAir" data-vrole="hide" id="camPipHide">Hide</button></div>
     <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:14px;color:#ddd"><input type="checkbox" id="camFollow" style="width:auto"> Follow the car iRacing's camera is on</label>
+    <p class="hint" style="margin:8px 0 0">The same driver's camera on its own, for its own input in vMix or OBS: <a id="camSolo" target="_blank" style="user-select:all"></a></p>
     <div class="camlist" id="camList"></div>
-    <p class="hint tip">Paste the link the drivers join with. The overlay page reads the names in the room and finds each one's car by the name they typed (their iRacing name works best) or a car number in it; set or change one in the list. "Show room" puts everyone up as a grid. The small box shows one driver with position, number and name: pick one, or follow iRacing's camera (the box folds away for a driver with no camera). The pictures take a few seconds to arrive after Show. Place and size both on the Layout tab. vMix or OBS on a different PC from the overlay (the overlay page opened by a network address): VDO.Ninja only works there for a room used with encryption off. Tick the box and give the drivers the link it shows, with &amp;password=false; a room with it is a different room from the same name without it, so everyone has to use it.</p>
+    <p class="hint tip">Paste the link the drivers join with. The overlay page reads the names in the room and finds each one's car by the name they typed (their iRacing name works best) or a car number in it; set or change one in the list. "Show room" puts everyone up as a grid. The small box shows one driver with position, number and name: pick one, or follow iRacing's camera (the box folds away for a driver with no camera). The pictures take a few seconds to arrive after Show. Place and size both on the Layout tab. The /drivercam address is that same driver's camera with nothing around it, always loaded whether or not the small box is on: add it as its own browser input to size and cut to it yourself. vMix or OBS on a different PC from the overlay (the overlay page opened by a network address): VDO.Ninja only works there for a room used with encryption off. Tick the box and give the drivers the link it shows, with &amp;password=false; a room with it is a different room from the same name without it, so everyone has to use it.</p>
   </section>
 
   <section id="podSec">
@@ -1485,6 +1486,7 @@ function camsRender() {
   if (camFilled !== fillKey && document.activeElement !== $('camRoom') && document.activeElement !== $('camPass')) {
     camFilled = fillKey; $('camRoom').value = cfg.room || ''; $('camPass').value = cfg.password === 'false' ? '' : cfg.password || '';
   }
+  if (!$('camSolo').textContent) { $('camSolo').textContent = location.origin + '/drivercam'; $('camSolo').href = '/drivercam'; }
   const noEnc = cfg.password === 'false';
   if (document.activeElement !== $('camNoEnc')) $('camNoEnc').checked = noEnc;
   $('camPass').disabled = noEnc;

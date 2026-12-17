@@ -1770,7 +1770,7 @@ OPEN_POSTS = {"/api/leagueupload", "/api/clientlog", "/api/diagnostics"}
 # Race control mode (start-race-control.bat) has no producer sign-in, so it serves only the race control page: the
 # overlay's pages and buttons stay with the overlay (Nov 8, 2026: opening :8766/control gave the whole overlay).
 OVERLAY_PAGES = ("/", "/control", "/timing", "/overlay", "/standings", "/graphic", "/analysis", "/team",
-                 "/standings-graphic.html")
+                 "/standings-graphic.html", "/drivercam")
 RC_POSTS = {"/api/rc", "/api/camera", "/api/replay", "/api/clientlog", "/api/diagnostics"}
 RC_ONLY = "This is race control. Start the overlay to use graphics."
 RC_ONLY_PAGE = ("<!doctype html><html><head><meta charset='utf-8'><title>VSPEED Race Control</title></head>"
@@ -2160,11 +2160,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(BLANK_PAGE, "text/html; charset=utf-8")
         if path in ("/", "/control", "/timing"):
             return self.send_file(os.path.join(STATIC, "control.html"))      # shows the sign-in screen until allowed
-        if path in ("/overlay", "/standings", "/graphic", "/analysis", "/team", "/standings-graphic.html") \
+        if path in ("/overlay", "/standings", "/graphic", "/analysis", "/team", "/standings-graphic.html", "/drivercam") \
                 and not access.allowed():
             return self.send_bytes(BLANK_PAGE, "text/html; charset=utf-8")
         if path == "/overlay":
             return self.send_file(os.path.join(STATIC, "overlay.html"))
+        if path == "/drivercam":                 # one driver's camera on its own, for its own input in vMix / OBS (cams.py)
+            return self.send_file(os.path.join(STATIC, "drivercam.html"))
         # Standings graphic (same page and URLs as the old Standings Control program)
         if path in ("/standings", "/graphic", "/analysis", "/team", "/standings-graphic.html"):
             return self.send_file(os.path.join(STATIC, "standings-graphic.html"))

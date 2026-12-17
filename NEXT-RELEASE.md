@@ -12,3 +12,8 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
+
+Driver cam as its own input: http://localhost:8765/drivercam (or the overlay PC's address) is the small box's driver
+with nothing around it: just the camera, see-through when that driver has none. Add it as a browser input in vMix or
+OBS to size it and cut to it yourself. It shows the driver picked on the Race tab's Driver cams box, or follows
+iRacing's camera when Follow is ticked, and is always loaded whether or not the small box is on. No sound.

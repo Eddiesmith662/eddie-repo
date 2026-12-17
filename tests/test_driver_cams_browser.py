@@ -156,6 +156,105 @@ class DriverCams(unittest.TestCase):
 
 
 @unittest.skipUnless(__import__("importlib").util.find_spec("playwright"), "Playwright isn't installed here")
+class CameraOnItsOwn(unittest.TestCase):
+    """Dec 17, 2026: /drivercam is the small box's driver with nothing around it, for its own input in vMix: Eddie
+    wanted the automatic switching, with the camera as a source he places and cuts to himself."""
+    @classmethod
+    def setUpClass(cls):
+        live = None
+        for r, lv in replay.replay("talladega-2026-10-24-caution"):
+            live = lv
+            if (lv.get("lap") or 0) >= 20:
+                break
+        order = [c for c in sorted(live["cars"], key=lambda c: c.get("pos") or 999) if c.get("pos")]
+        cls.a, cls.b, cls.nocam = order[2], order[6], order[0]
+        cls.live = dict(live, camCarIdx=cls.a["idx"])
+        cls.was = server.STATE.live, dict(server.STATE.settings.get("show") or {})
+        server.STATE.set_live(cls.live)
+        cams.command(server.STATE, {"cmd": "room", "room": "Test_Room1"})
+        cams.set_roster([{"id": "aaa111", "label": str(cls.a["num"])}, {"id": "bbb222", "label": str(cls.b["num"])}])
+        cls.httpd = server.QuietServer(("127.0.0.1", 0), server.Handler)   # port 0: a free one, never 8765/8766
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        from playwright.sync_api import sync_playwright
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
+        cls.page = cls.browser.new_page(viewport={"width": 640, "height": 360})
+        cls.asked = []
+        def standin(route):
+            cls.asked.append(route.request.url)
+            route.fulfill(content_type="text/html", body=STANDIN % "{}")
+        cls.page.route("https://vdo.ninja/**", standin)
+        server.STATE.update_settings({"show": {"cams": False, "campip": False}, "camPip": {"num": "", "follow": False}})
+        cls.page.goto("http://127.0.0.1:%d/drivercam" % cls.httpd.server_address[1])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cams.command(server.STATE, {"cmd": "room", "room": ""})
+        cams.set_roster([])
+        server.STATE.update_settings({"camPip": dict(cams.PIP_DEFAULTS)})
+        server.STATE.set_live(cls.was[0])
+        server.STATE.settings["show"] = cls.was[1]
+
+    def setUp(self):
+        cams.set_roster([{"id": "aaa111", "label": str(self.a["num"])}, {"id": "bbb222", "label": str(self.b["num"])}])   # still in the room
+        server.STATE.update_settings({"camPip": {"num": "", "follow": False}})
+        server.STATE.set_live(self.live)
+        self.showing(None)
+
+    def showing(self, cam, timeout=10000):
+        """Wait until the page shows that camera (None: nothing), with nothing else still loaded."""
+        self.page.wait_for_function("""cam => { const on = [...document.querySelectorAll('iframe.on')], all = [...document.querySelectorAll('iframe')];
+            const held = all.filter(f => (f.getAttribute('src') || 'about:blank') !== 'about:blank');
+            return cam ? on.length === 1 && on[0].getAttribute('src').includes('view=' + cam + '&') && held.length === 1 : on.length === 0 && held.length === 0; }""",
+                                    arg=cam, timeout=timeout)
+
+    def test_nobody_picked_shows_nothing(self):
+        time.sleep(1.2)
+        self.showing(None)
+
+    def test_the_picked_driver_is_loaded_without_the_small_box_being_on(self):
+        server.STATE.update_settings({"camPip": {"num": str(self.a["num"])}})
+        self.showing("aaa111")
+        self.assertFalse(server.STATE.settings["show"]["campip"])
+        src = self.page.evaluate("document.querySelector('iframe.on').getAttribute('src')")
+        self.assertIn("&solo&room=Test_Room1", src)
+        self.assertIn("&noaudio", src)                          # never any sound
+        self.assertIn("&cover", src)
+
+    def test_it_follows_the_camera_and_goes_see_through_for_a_driver_with_no_camera(self):
+        server.STATE.update_settings({"camPip": {"follow": True}})
+        self.showing("aaa111")
+        server.STATE.set_live(dict(self.live, camCarIdx=self.b["idx"]))
+        self.showing("bbb222")
+        server.STATE.set_live(dict(self.live, camCarIdx=self.nocam["idx"]))
+        self.showing(None)
+
+    def test_the_old_picture_stays_until_the_new_one_has_arrived(self):
+        server.STATE.update_settings({"camPip": {"follow": True}})
+        self.showing("aaa111")
+        # watch every change of what is showing while the camera moves to the other driver
+        self.page.evaluate("""() => { window.seen = []; window.watch = setInterval(() => {
+            const on = document.querySelector('iframe.on'); seen.push(on ? on.getAttribute('src').match(/view=(\\w+)/)[1] : ''); }, 20); }""")
+        server.STATE.set_live(dict(self.live, camCarIdx=self.b["idx"]))
+        self.showing("bbb222")
+        time.sleep(0.2)                                          # let the watcher see the new one too
+        seen = self.page.evaluate("() => { clearInterval(window.watch); return window.seen; }")
+        self.assertNotIn("", seen)                               # never empty in between
+        self.assertEqual(sorted(set(seen)), ["aaa111", "bbb222"])
+
+    def test_every_address_asked_for_is_muted(self):
+        server.STATE.update_settings({"camPip": {"num": str(self.b["num"])}})
+        self.showing("bbb222")
+        asked = [u for u in self.asked if u.startswith("https://vdo.ninja/?")]
+        self.assertTrue(asked)
+        self.assertEqual([u for u in asked if "&noaudio" not in u], [])
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("playwright"), "Playwright isn't installed here")
 class ByNetworkAddress(unittest.TestCase):
     """Dec 17, 2026: Eddie's vMix is on the production PC and loads the overlay from the iRacing PC by its network
     address. A browser doesn't treat that page as safe, and VDO.Ninja then only works for a room used with
