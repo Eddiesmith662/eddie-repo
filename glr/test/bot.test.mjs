@@ -57,7 +57,7 @@ test("checkBot: what the bot can give, by where its role sits and what it's allo
   assert.deepEqual(states(rep), { Verified: "ok", Unverified: "ok", "Test Cup drivers": "ok" });
   // Pit Crew sits below the bot's role, so Discord would let the bot give it: flagged. Warrior and the staff roles are above.
   assert.deepEqual(rep.exposed, ["Pit Crew"]);
-  assert.deepEqual(rep.reach, ["Pit Crew"]);                  // not the booster role (Discord's own), not the ones asked for
+  assert.deepEqual(rep.reach, [{ id: R.pit, name: "Pit Crew" }]);                  // not the booster role (Discord's own), not the ones asked for
   assert.ok(d.calls.every(c => c.method === "GET"), "the check only reads");
   // the bot's role dragged below Verified: it can't give Verified any more
   rep = await checkBot(ENV, PLAN); assert.equal(rep.ok, true);
@@ -204,4 +204,40 @@ test("Edit series: Admins set the drivers' Discord role and the Pit Crew box; st
   assert.doesNotMatch(dirPage.html, /driver_role|needs_pitcrew/);
   await s.post("/test-cup/edit", { short_name: "Test Cup", slug: "test-cup", teams_form: "1", driver_role: "", needs_pitcrew: "" });
   assert.deepEqual({ ...row() }, { driver_role: R.cup, needs_pitcrew: 1 });
+});
+
+test("Edit series: with the bot set up, the drivers' role is picked by name from the roles the bot can give", async () => {
+  const s = makeSite();
+  await s.addRace({ sub: 1000, date: week(0) });
+  await s.addRace({ sub: 2000, date: week(0), league: 5000, leagueName: "Other Cup SERIES", season: 600, seasonName: "Other Cup Season 1" });
+  await s.signIn();
+  await s.post("/settings", { theme: "glr", short: "GLR", steward_role: R.race, producer_role: "", official_role: "" });
+  await s.post("/settings", { action: "roles", verified_role: R.verified, unverified_role: R.unverified, pitcrew_role: R.pit });
+  // no bot yet: a box for the role ID
+  assert.match((await s.page("/test-cup/edit")).html, /<input type="text" id="dr" name="driver_role" value=""/);
+  // the bot is set up: a list by name. Only what the bot can give, and never Verified, Unverified, Pit Crew, a staff
+  // role, or a role Discord looks after itself (boosters)
+  const d = discord(s);
+  let page = (await s.page("/test-cup/edit")).html;
+  const options = h => [...h.split('<select id="dr" name="driver_role">')[1].split("</select>")[0].matchAll(/<option value="([^"]*)"( selected)?>([^<]*)<\/option>/g)].map(m => `${m[1]}|${m[3]}${m[2] ? "|selected" : ""}`);
+  assert.deepEqual(options(page), ["|None", `${R.cup}|Test Cup`]);
+  assert.ok(d.calls.every(c => c.method === "GET"), "listing the roles only reads from Discord");
+  const edit = (slug, name, f) => s.post(`/${slug}/edit`, { short_name: name, slug, teams_form: "1", ...f });
+  assert.equal((await edit("test-cup", "Test Cup", { driver_role: R.cup })).status, 303);
+  assert.deepEqual(options((await s.page("/test-cup/edit")).html), ["|None", `${R.cup}|Test Cup|selected`]);
+  // one role, one series; and not the role every registered driver gets
+  const other = s.DB.raw.prepare("select slug, short_name from series where id = 5000").get();
+  assert.match(plain((await edit(other.slug, other.short_name, { driver_role: R.cup })).html), /That role is already Test Cup's drivers' role\. Nothing was saved\./);
+  assert.match(plain((await edit(other.slug, other.short_name, { driver_role: R.verified })).html), /That's the Verified role, which every registered driver gets\. Pick the series' own role\. Nothing was saved\./);
+  assert.equal(s.DB.raw.prepare("select driver_role from series where id = 5000").get().driver_role, "");
+  // a saved role the bot can no longer give is still shown, and says so
+  discord(s, { botPos: 11 });
+  assert.deepEqual(options((await s.page("/test-cup/edit")).html), ["|None", `${R.cup}|Role ${R.cup} (the bot can't give this one)|selected`]);
+  // Discord not answering: back to the box, with the saved ID, and the page still loads
+  discord(s, { slow: true }); botTiming.ms = 50;
+  try { assert.match((await s.page("/test-cup/edit")).html, new RegExp(`<input type="text" id="dr" name="driver_role" value="${R.cup}"`)); } finally { botTiming.ms = 5000; }
+  // picking None takes it off
+  discord(s);
+  await edit("test-cup", "Test Cup", { driver_role: "" });
+  assert.equal(s.DB.raw.prepare("select driver_role from series where id = 4242").get().driver_role, "");
 });

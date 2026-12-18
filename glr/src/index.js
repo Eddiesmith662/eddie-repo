@@ -63,7 +63,7 @@ import { pointsHealth } from "./pointscheck.js";
 import { computeStats, leaders, COLUMNS } from "./stats.js";
 import { THEMES, themeOf } from "./themes.js";
 import { ASSETS } from "./assets.js";
-import { botConfigured, checkBot, isRoleId } from "./bot.js";
+import { botConfigured, checkBot, isRoleId, givableRoles } from "./bot.js";
 import { parseExport, parseOverlay } from "./parse.js";
 import { configured, login, callback, currentUser, logout, canEdit, canSteward, cookies,
   raceControlUser, overlayUser, recheckRoles, BLOCK_MSG, PROGRAMS, linkStart, linkPoll, linkFind, linkAllow, programSignOut, listProgramSessions, revokeProgramSession } from "./auth.js";
@@ -242,7 +242,10 @@ function hooksHtml(sr, queue, note) {
 }
 
 // the series edit page's directors list (admins), once the Series Director role is set
-const dirOpts = async (db, seriesId) => ({ officialRole: await getSetting(db, "official_role"), directors: (await listDirectors(db)).filter(d => d.series_id === seriesId),
+// roles that can't be a series' drivers' role: the staff roles, Pit Crew, Verified and Unverified
+const notDriverRoles = async (db, env) => [...await staffRoles(db, env), ...[["Verified", await getSetting(db, "verified_role")], ["Unverified", await getSetting(db, "unverified_role")]].filter(x => x[1]).map(([label, id]) => ({ label, id }))];
+const dirOpts = async (db, seriesId, env = null, user = null) => ({ officialRole: await getSetting(db, "official_role"),
+  roleChoices: env && user && user.admin ? await givableRoles(env, (await notDriverRoles(db, env)).map(x => x.id)) : null, directors: (await listDirectors(db)).filter(d => d.series_id === seriesId),
   size: await seriesSize(db, seriesId), seasons: await seasonsOf(db, seriesId), others: (await listSeries(db)).filter(x => x.id !== seriesId).map(x => ({ id: x.id, short_name: x.short_name, past: x.past })) });
 
 // what kind of image these bytes are, by their first bytes (not the file's name): PNG, JPG or WebP, else ""
@@ -298,7 +301,18 @@ function deleteTools(sr, size) {
     <label for="dl">Type the series' short name to confirm</label><input type="text" id="dl" name="confirm" maxlength="40" required autocomplete="off" style="max-width:260px"> <button class="btn" style="background:#b3261e">Delete this series</button></form>`;
 }
 
-function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRole = "", directors = [], seasons = [], others = [], size = null } = {}) {
+// The drivers' Discord role on Edit series: a list of the server's roles by name when the bot can be asked (only the
+// ones it can give, never a staff role), else a box for the role ID.
+function driverRoleField(sr, choices) {
+  const cur = sr.driver_role || "";
+  if (!choices) return `<label for="dr">Drivers' Discord role (role ID)</label><input type="text" id="dr" name="driver_role" value="${esc(cur)}" maxlength="25" inputmode="numeric" style="max-width:260px">
+    <p class="tag">The role this series' drivers have in the GLR Discord (Server Settings › Roles › right-click the role › Copy Role ID). Once the site's Discord bot is set up, this becomes a list to pick from. <b>Nothing uses it yet:</b> it's for driver onboarding, where an approved signup will get this role.</p>`;
+  const known = choices.some(c => c.id === cur);
+  return `<label for="dr">Drivers' Discord role</label><select id="dr" name="driver_role"><option value="">None</option>${cur && !known ? `<option value="${esc(cur)}" selected>Role ${esc(cur)} (the bot can't give this one)</option>` : ""}${choices.map(c => `<option value="${esc(c.id)}"${c.id === cur ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+    <p class="tag">The role this series' drivers have in the GLR Discord. The list is every role the site's bot can give: staff roles, Pit Crew, Verified and Unverified are left out. <b>Nothing uses it yet:</b> it's for driver onboarding, where an approved signup will get this role.</p>`;
+}
+
+function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRole = "", directors = [], seasons = [], others = [], size = null, roleChoices = null } = {}) {
   return page(`Edit ${sr.short_name}`, `<p class="crumb"><a href="${BASE}/">GLR</a> › <a href="${BASE}/${esc(sr.slug)}">${esc(sr.short_name)}</a></p>
     <h1>Edit series</h1><p class="sub">${esc(sr.name)} · ${sr.past ? "past series" : `iRacing league ${sr.id}`}</p>${err ? `<div class="msg bad">${esc(err)}</div>` : ""}
     <form method="post"><label for="sn">Short name (shown on the site)</label><input type="text" id="sn" name="short_name" value="${esc(sr.short_name)}" maxlength="40" required>
@@ -306,8 +320,7 @@ function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRol
     <p class="tag">Changing the address breaks old links to this series. Race and driver links aren't affected.</p>
     ${user && user.admin ? `<input type="hidden" name="teams_form" value="1"><label class="chk"><input type="checkbox" name="teams"${sr.teams ? " checked" : ""}> Team points (the Warrior points system): a Teams tab with team standings</label>
     <label class="chk"><input type="checkbox" name="hidden"${sr.hidden ? " checked" : ""}> Hide from the Series List: off the home page, the all-series Schedule and Drivers pages and Sign up. It still works by its own link, results still arrive, and Admins and its Series Directors still see it.</label>
-    <label for="dr">Drivers' Discord role (role ID)</label><input type="text" id="dr" name="driver_role" value="${esc(sr.driver_role || "")}" maxlength="25" inputmode="numeric" style="max-width:260px">
-    <p class="tag">The role this series' drivers have in the GLR Discord (Server Settings › Roles › right-click the role › Copy Role ID). <b>Nothing uses it yet:</b> it's for driver onboarding, where an approved signup will get this role. The site owner can check it with Test the bot on Settings.</p>
+    ${driverRoleField(sr, roleChoices)}
     <label class="chk"><input type="checkbox" name="needs_pitcrew"${sr.needs_pitcrew ? " checked" : ""}> Needs Pit Crew membership: signing up for this series will need the Pit Crew role in Discord. Nothing checks it yet.</label>` : ""}
     ${user && user.admin ? `<p class="stw"><b>Series directors:</b> ${directors.length ? directors.map(d => esc(d.name || d.discord_id)).join(", ") : "none yet"}. <a href="${BASE}/accounts">Assign on the Accounts page</a>.</p>
     <p class="tag">Series Directors need the Series Director role in Discord too. They change only their series: its rules, penalties, results uploads and this page.</p>` : ""}
@@ -1438,7 +1451,7 @@ function botReport(rep) {
     <p class="tag" style="white-space:normal">Bot: <b>${esc(rep.bot.name)}</b>. Its highest role in the server: <b>${rep.top ? esc(rep.top.name) : "none (only @everyone)"}</b>. Tested just now; nothing was changed in Discord.</p>
     ${bad.length ? `<ul class="todo">${bad.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}
     ${rep.roles.length ? `<div class="wrap"><table><tr><th>For</th><th>Role in Discord</th><th>Can the bot give it?</th></tr>${rows}</table></div>` : `<p class="hint">No roles to test yet: save the Verified role above, or a series' drivers' role on its Edit series page.</p>`}
-    ${rep.reach.length ? `<p class="tag" style="white-space:normal"><b>Other roles Discord would let the bot give</b> (they're below its role): ${rep.reach.map(esc).join(", ")}. The site only ever gives the roles in the table. If a role here matters, like GLR Warrior, drag the bot's role below it.</p>` : rep.canManage ? `<p class="tag">Discord wouldn't let the bot give any other role. Good.</p>` : ""}`;
+    ${rep.reach.length ? `<p class="tag" style="white-space:normal"><b>Other roles Discord would let the bot give</b> (they're below its role): ${rep.reach.map(r => esc(r.name)).join(", ")}. The site only ever gives the roles in the table. If a role here matters, like GLR Warrior, drag the bot's role below it.</p>` : rep.canManage ? `<p class="tag">Discord wouldn't let the bot give any other role. Good.</p>` : ""}`;
 }
 function driverRolesHtml(roles) {
   const box = (name, label, hint) => `<label for="r_${name}">${label}</label><input type="text" id="r_${name}" name="${name}" value="${esc(roles[name] || "")}" maxlength="25" inputmode="numeric" style="max-width:260px"><p class="tag" style="white-space:normal">${hint}</p>`;
@@ -2944,7 +2957,7 @@ const site = {
           if (act === "delete_series") {
             if (!user.overlord) return notFound("Check the link.", user);          // overlord only: to anyone else it isn't there
             if (String(f.get("confirm") || "").trim().toLowerCase() !== sr.short_name.toLowerCase())
-              return seriesEditPage(sr, user, `Type ${sr.short_name} to confirm. Nothing was deleted.`, await queueFor(db, sr.id), "", await dirOpts(db, sr.id));
+              return seriesEditPage(sr, user, `Type ${sr.short_name} to confirm. Nothing was deleted.`, await queueFor(db, sr.id), "", await dirOpts(db, sr.id, env, user));
             const r = await deleteSeries(db, sr.id);
             const n = (v, one) => `${v} ${one}${v === 1 ? "" : "s"}`;
             await logChange(db, { by: `discord:${user.id}:${user.name}`, seriesId: r.id, kind: "series",
@@ -2964,8 +2977,8 @@ const site = {
               const r = await moveSeason(db, Number(f.get("season")), sr.id, Number(f.get("to")));
               await logChange(db, { by, seriesId: sr.id, kind: "series", summary: `Season moved to ${r.to}: ${r.name}` });
               await logChange(db, { by, seriesId: Number(f.get("to")), kind: "series", summary: `Season moved here from ${sr.short_name}: ${r.name}` });
-              return seriesEditPage(await getSeries(db, sr.slug), user, "", await queueFor(db, sr.id), "", await dirOpts(db, sr.id));
-            } catch (e) { return seriesEditPage(sr, user, e.message, await queueFor(db, sr.id), "", await dirOpts(db, sr.id)); }
+              return seriesEditPage(await getSeries(db, sr.slug), user, "", await queueFor(db, sr.id), "", await dirOpts(db, sr.id, env, user));
+            } catch (e) { return seriesEditPage(sr, user, e.message, await queueFor(db, sr.id), "", await dirOpts(db, sr.id, env, user)); }
           }
           if (act === "logo") {
             let err = "";
@@ -2982,7 +2995,7 @@ const site = {
                 await logChange(db, { by: `discord:${user.id}:${user.name}`, seriesId: sr.id, kind: "series", summary: "Logo uploaded" });
               }
             } catch (e) { err = e.message; }
-            return seriesEditPage(await getSeries(db, sr.slug), user, err, await queueFor(db, sr.id), "", await dirOpts(db, sr.id));
+            return seriesEditPage(await getSeries(db, sr.slug), user, err, await queueFor(db, sr.id), "", await dirOpts(db, sr.id, env, user));
           }
           if (act === "hook" || act === "retry" || act === "discard") {
             let note = "";
@@ -3011,14 +3024,16 @@ const site = {
                 await logChange(db, { by: `discord:${user.id}:${user.name}`, seriesId: sr.id, kind: "webhook", summary: `Discord ${kind} webhook ${sr[`hook_${kind}`] ? "replaced" : "set"}` });
               }
             } catch (e) { note = e.message; }
-            return seriesEditPage(await getSeries(db, sr.slug), user, "", await queueFor(db, sr.id), note, await dirOpts(db, sr.id));
+            return seriesEditPage(await getSeries(db, sr.slug), user, "", await queueFor(db, sr.id), note, await dirOpts(db, sr.id, env, user));
           }
           try {
             const who = `discord:${user.id}:${user.name}`;
             if (user.admin && f.has("teams_form")) {
               const dr = String(f.get("driver_role") || "").trim(), pit = f.has("needs_pitcrew");
               if (dr && !isRoleId(dr)) throw new Error("The drivers' Discord role should be a role ID (numbers only), or empty. Nothing was saved.");
-              if (dr && (await staffRoles(db, env)).some(x => x.id === dr)) throw new Error(`That's the ${(await staffRoles(db, env)).find(x => x.id === dr).label} role. The site never gives staff or Pit Crew roles. Nothing was saved.`);
+              const no = dr ? (await notDriverRoles(db, env)).find(x => x.id === dr) : null, other = dr ? (await listSeries(db)).find(x => x.id !== sr.id && x.driver_role === dr) : null;
+              if (no) throw new Error(/Verified/i.test(no.label) ? `That's the ${no.label} role, which every registered driver gets. Pick the series' own role. Nothing was saved.` : `That's the ${no.label} role. The site never gives staff or Pit Crew roles. Nothing was saved.`);
+              if (other) throw new Error(`That role is already ${other.short_name}'s drivers' role. Nothing was saved.`);
               if (dr !== (sr.driver_role || "") || pit !== !!sr.needs_pitcrew) {
                 await setSeriesDiscord(db, sr.id, { driverRole: dr, needsPitCrew: pit });
                 if (dr !== (sr.driver_role || "")) await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: dr ? `Drivers' Discord role set to ${dr}` : "Drivers' Discord role removed" });
@@ -3037,9 +3052,9 @@ const site = {
             if (r.shortName !== sr.short_name || r.slug !== sr.slug)
               await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: `Name or address changed: ${sr.short_name} (/${sr.slug}) → ${r.shortName} (/${r.slug})` });
             return Response.redirect(`${url.origin}${BASE}/${r.slug}`, 303); }
-          catch (e) { return seriesEditPage({ ...sr, short_name: f.get("short_name") || sr.short_name, slug: f.get("slug") || sr.slug }, user, e.message, await queueFor(db, sr.id), "", await dirOpts(db, sr.id)); }
+          catch (e) { return seriesEditPage({ ...sr, short_name: f.get("short_name") || sr.short_name, slug: f.get("slug") || sr.slug }, user, e.message, await queueFor(db, sr.id), "", await dirOpts(db, sr.id, env, user)); }
         }
-        return seriesEditPage(sr, user, "", await queueFor(db, sr.id), "", await dirOpts(db, sr.id));
+        return seriesEditPage(sr, user, "", await queueFor(db, sr.id), "", await dirOpts(db, sr.id, env, user));
       }
       if ((m = path.match(/^\/([a-z0-9-]+)$/))) { const sr = await getSeries(db, m[1]); if (sr) return seriesPage(sr, user, url); }
       return notFound("Check the link.", user);

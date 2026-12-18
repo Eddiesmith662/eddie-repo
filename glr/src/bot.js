@@ -35,8 +35,8 @@ const perms = r => { try { return BigInt(r.permissions || "0"); } catch { return
  *   { ok: false, error }                                         the bot can't be reached or isn't in the server
  *   { ok: true, bot, top, canManage, admin, extra, roles: [{ label, id, name, state }], reach: [name], exposed: [label] }
  * state: "ok" | "missing" (no such role) | "above" (at or above the bot's role) | "managed" (belongs to another bot or
- * to boosters: nobody can give it) | "everyone". reach: every other role the bot could give that the site doesn't ask
- * for; exposed: the protected ones among them. ok on a role means Discord would let the bot give it today.
+ * to boosters: nobody can give it) | "everyone". reach: [{ id, name }] every other role the bot could give that the site
+ * doesn't ask for, highest first; exposed: the protected ones among them. ok on a role means Discord would let the bot give it today.
  */
 export async function checkBot(env, { managed = [], protect = [] } = {}) {
   if (!env.DISCORD_BOT_TOKEN) return { ok: false, error: "The bot's password isn't in Cloudflare yet (the DISCORD_BOT_TOKEN secret)." };
@@ -62,9 +62,17 @@ export async function checkBot(env, { managed = [], protect = [] } = {}) {
     ok: true, bot: { id: me.id, name: me.username }, top: top ? { name: top.name, position: top.position } : null, canManage, admin,
     extra: !admin && (own & ~MANAGE_ROLES) !== 0n,          // the bot's own roles carry permissions it doesn't need
     roles: managed.map(m => ({ ...m, name: (byId.get(m.id) || {}).name || "", state: state(m.id) })),
-    reach: canManage ? reachable.map(r => r.name) : [],
+    reach: canManage ? reachable.map(r => ({ id: r.id, name: r.name })) : [],
     exposed: canManage ? protect.filter(p => p.id && state(p.id) === "ok").map(p => p.label) : [],
   };
+}
+
+// The roles the bot could give right now, as [{ id, name }] highest first, without the ones in `exclude` (role IDs):
+// for picking a series' drivers' role by name. null when the bot isn't set up or Discord can't be asked.
+export async function givableRoles(env, exclude = []) {
+  if (!botConfigured(env)) return null;
+  const rep = await checkBot(env, { managed: [] }), skip = new Set(exclude.map(String));
+  return rep.ok && rep.canManage ? rep.reach.filter(r => !skip.has(r.id)) : null;
 }
 
 async function setRole(env, allowed, method, userId, roleId, why) {
