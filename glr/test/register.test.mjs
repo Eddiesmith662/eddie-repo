@@ -30,14 +30,14 @@ function discord(s, over = {}) {
   return d;
 }
 // a site with an Overlord, the roles saved and the bot set up; registration closed until a test opens it
-async function setup({ open = false, xs = "" } = {}) {
+async function setup({ open = false } = {}) {
   const s = makeSite();
   s.env.OVERLORD_ID = "42";
   await s.addRace({ sub: 1000, date: week(0) });                 // Racer A..J are cust 100..109
   const d = discord(s);
   await s.signIn(OWNER);
   await s.post("/settings", { action: "roles", verified_role: R.verified, unverified_role: R.unverified, pitcrew_role: R.pit });
-  if (open || xs) await s.post("/settings", { action: "registration", ...(open ? { registration_open: "on" } : {}), xs_link: xs });
+  if (open) await s.post("/settings", { action: "registration", registration_open: "on" });
   d.calls.length = 0;
   return { s, d };
 }
@@ -62,9 +62,8 @@ test("registration is closed until the Overlord opens it; only the Overlord can 
   assert.match(page.html, /name="military" value="yes"/);
   // opening it needs the Verified role and the bot; then the menu shows Register to people who haven't registered
   const bare = makeSite(); bare.env.OVERLORD_ID = "42"; await bare.signIn(OWNER);
-  assert.match(plain((await bare.post("/settings", { action: "registration", registration_open: "on", xs_link: "" })).html), /Save the Verified role first/);
-  assert.match(plain((await s.post("/settings", { action: "registration", registration_open: "on", xs_link: "http://nope" })).html), /should start with https:\/\//);
-  assert.match(plain((await s.post("/settings", { action: "registration", registration_open: "on", xs_link: "" })).html), /Saved\. Registration is open\./);
+  assert.match(plain((await bare.post("/settings", { action: "registration", registration_open: "on" })).html), /Save the Verified role first/);
+  assert.match(plain((await s.post("/settings", { action: "registration", registration_open: "on" })).html), /Saved\. Registration is open\./);
   assert.match(plain((await s.page("/history")).html), /Driver registration opened/);
   s.cookie = "";
   assert.match((await s.page("/")).html, /<a href="\/register">Register<\/a>/);
@@ -166,18 +165,12 @@ test("when Discord can't give the role, the registration stands and the role fol
   assert.doesNotMatch(hist, /military|Army|first responder/i);
 });
 
-test("the Xtreme Scoring tick box is asked only when its link is set", async () => {
-  const { s } = await setup({ open: true, xs: "https://example.com/xs" });
+test("the Register page asks nothing about Xtreme Scoring", async () => {
+  const { s } = await setup({ open: true });
   await s.signIn(NEW);
-  const page = (await s.page("/register")).html;
-  assert.match(page, /<input type="checkbox" name="xs" required> I've made my <a href="https:\/\/example\.com\/xs"/);
-  assert.match(plain((await s.post("/register", FORM)).html), /Tick the box to say you've made your Xtreme Scoring account\./);
-  assert.equal(reg(s, "600000001"), undefined);
-  assert.match(plain((await s.post("/register", { ...FORM, xs: "on" })).html), /You're registered\./);
-  assert.equal(reg(s, "600000001").xs, 1);
-  const none = await setup({ open: true });
-  await none.s.signIn(NEW);
-  assert.doesNotMatch((await none.s.page("/register")).html, /name="xs"/);
+  assert.doesNotMatch((await s.page("/register")).html, /xtreme|name="xs"/i);
+  await s.signIn(OWNER);
+  assert.doesNotMatch((await s.page("/settings")).html, /xtreme|xs_link/i);
 });
 
 test("Registrations: Admins see who registered, the private answer and the role; nobody else does", async () => {

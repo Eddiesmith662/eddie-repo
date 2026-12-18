@@ -7,7 +7,7 @@
  * - Register once, for good. Each season a driver only goes through the series sign up.
  * - Verified is given as soon as registration is finished; no Admin approves it.
  * - The form asks: name, iRacing Customer ID, and "Active or retired military or first responder?" with the branch.
- *   No email. No car manufacturer.
+ *   No email, no car manufacturer, and nothing about Xtreme Scoring (GLR HUB replaces it).
  * - The military answer is information only, private to Admins and the driver. The site never gives the GLR Warrior
  *   role: someone still checks and gives it by hand, so nobody gets that access by ticking a box.
  *
@@ -27,23 +27,22 @@ export async function getRegistration(db, discordId) {
 }
 
 // what the form sent, checked: throws a message for the person, or returns the clean values
-export function cleanRegistration({ name, military, branch, xs }, { needXs = false } = {}) {
+export function cleanRegistration({ name, military, branch }) {
   const nm = String(name || "").trim().replace(/\s+/g, " ").slice(0, 60);
   if (nm.length < 3) throw new Error("Enter your name.");
   const mil = String(military || "");
   if (mil !== "yes" && mil !== "no") throw new Error("Answer the military or first responder question, Yes or No.");
   const br = mil === "yes" && BRANCHES.includes(String(branch || "")) ? String(branch) : "";
-  if (needXs && !xs) throw new Error("Tick the box to say you've made your Xtreme Scoring account.");
-  return { name: nm, military: mil === "yes" ? 1 : 0, branch: br, xs: xs ? 1 : 0 };
+  return { name: nm, military: mil === "yes" ? 1 : 0, branch: br };
 }
 
 // save a registration (the first time, or a change to it). The date it was first made is kept.
-export async function saveRegistration(db, { discordId, cust, name, military, branch, xs }) {
+export async function saveRegistration(db, { discordId, cust, name, military, branch }) {
   await ensureSchema(db);
   const now = nowIso();
-  await db.prepare(`INSERT INTO registrations (discord_id, cust_id, name, military, branch, xs, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
-      ON CONFLICT(discord_id) DO UPDATE SET cust_id = ?2, name = ?3, military = ?4, branch = ?5, xs = ?6, updated_at = ?7`)
-    .bind(String(discordId), Number(cust), name, military ? 1 : 0, branch || "", xs ? 1 : 0, now).run();
+  await db.prepare(`INSERT INTO registrations (discord_id, cust_id, name, military, branch, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+      ON CONFLICT(discord_id) DO UPDATE SET cust_id = ?2, name = ?3, military = ?4, branch = ?5, updated_at = ?6`)
+    .bind(String(discordId), Number(cust), name, military ? 1 : 0, branch || "", now).run();
   return getRegistration(db, discordId);
 }
 

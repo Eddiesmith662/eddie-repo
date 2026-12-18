@@ -610,7 +610,7 @@ function myRacesPage(user, d, { protests = [], decisions = [] } = {}) {
 /* ---------- driver registration (register.js): the Register page and the Admins' list ---------- */
 // the Discord role line on a registration: given, or why not yet
 const regRole = r => r.roles_at ? `<span class="st good">Given</span> ${day(r.roles_at)}` : `<span class="st bad">Not yet</span> ${esc(r.roles_error || "Waiting.")}`;
-function registerPage(user, { open = false, reg = null, v = {}, msg = "", xsLink = "", signups = false, verifiedSet = false } = {}) {
+function registerPage(user, { open = false, reg = null, v = {}, msg = "", signups = false, verifiedSet = false } = {}) {
   let body = `<h1>Driver registration</h1><p class="sub">Register once to race in GLR. It gives you the Verified role in the GLR Discord.</p>`;
   if (msg) body += `<div class="msg ${/^(You're registered|Saved|The Verified role)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
   if (!open && !(user && user.overlord)) return page("Driver registration", body + `<p class="hint">Registration on GLR HUB isn't open yet. Until it is, register the way the GLR Discord's onboarding channel says.</p>`, { user });
@@ -633,7 +633,6 @@ function registerPage(user, { open = false, reg = null, v = {}, msg = "", xsLink
       <label for="rb">If yes: which branch did you serve in, or are you serving in?</label>
       <select id="rb" name="branch"><option value="">Choose</option>${BRANCHES.map(b => `<option${b === branch ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
       <p class="tag" style="white-space:normal">Only you and the league's Admins can see this answer. It doesn't give any role by itself: the GLR Warrior role is given by hand.</p></fieldset>
-    ${xsLink ? `<label class="chk"><input type="checkbox" name="xs"${v.xs != null ? (v.xs ? " checked" : "") : reg && reg.xs ? " checked" : ""} required> I've made my <a href="${esc(xsLink)}" target="_blank" rel="noopener noreferrer">Xtreme Scoring</a> account</label>` : ""}
     <p><button class="btn">${reg ? "Save changes" : "Register"}</button></p>${verifiedSet || reg ? "" : `<p class="tag">The Verified role isn't set on the site yet, so registering won't give a role until it is.</p>`}</form>`;
   return page("Driver registration", body, { user });
 }
@@ -1514,8 +1513,6 @@ function driverRolesHtml(roles) {
   ${roles.regMsg ? `<div class="msg ${/^Saved/.test(roles.regMsg) ? "ok" : "bad"}">${esc(roles.regMsg)}</div>` : ""}
   <form method="post" action="#registration"><input type="hidden" name="action" value="registration">
   <label class="chk"><input type="checkbox" name="registration_open"${roles.open ? " checked" : ""}> <span><b>Registration is open:</b> drivers can register at <a href="${BASE}/register">glrhub.app/register</a>, Register shows in the menu, and finishing it gives the Verified role and takes off Unverified. While this is off, only you can use that page, to try it.</span></label>
-  <label for="r_xs">Xtreme Scoring link (optional)</label><input type="text" id="r_xs" name="xs_link" value="${esc(roles.xs_link || "")}" maxlength="300" placeholder="https://…" style="max-width:520px">
-  <p class="tag" style="white-space:normal">If this is filled in, the Register page links to it and asks the driver to tick "I've made my Xtreme Scoring account". The site can't check that account. Leave empty to not ask.</p>
   <p><button class="btn">Save registration settings</button> <span class="tag">${roles.count || 0} registered so far${roles.count ? ` · <a href="${BASE}/registrations">Registrations</a>` : ""}</span></p></form>
   <form method="post" action="#roles"><input type="hidden" name="action" value="bot_test"><p><button class="btn ghost">Test the bot</button> <span class="tag">${roles.bot ? "Asks Discord what the bot can do. Changes nothing." : "<b>Not set up yet:</b> the bot's password isn't in Cloudflare (the DISCORD_BOT_TOKEN secret)."}</span></p></form>
   ${botReport(roles.report)}`;
@@ -2416,8 +2413,8 @@ const site = {
       }
       if (path === `${BASE}/register`) {
         // driver registration: once per person; finishing it gives the Verified role in Discord (register.js)
-        const open = await getSetting(db, "registration_open") === "1", xsLink = await getSetting(db, "xs_link") || "", by = user ? `discord:${user.id}:${user.name}` : "";
-        const view = async (msg = "", v = {}) => registerPage(user, { open, reg: user ? await getRegistration(db, user.id) : null, v, msg, xsLink, signups: NAV.signup, verifiedSet: !!await getSetting(db, "verified_role") });
+        const open = await getSetting(db, "registration_open") === "1", by = user ? `discord:${user.id}:${user.name}` : "";
+        const view = async (msg = "", v = {}) => registerPage(user, { open, reg: user ? await getRegistration(db, user.id) : null, v, msg, signups: NAV.signup, verifiedSet: !!await getSetting(db, "verified_role") });
         if (request.method !== "POST" || !user || (!open && !user.overlord)) return view();
         if (!sameOrigin(request, url)) return notFound("Register from the Register page.", user);
         const f = await request.formData();
@@ -2429,9 +2426,9 @@ const site = {
             : `${first ? "You're registered, but the Discord role hasn't been given yet" : "Not yet"}: ${r.error}${r.retry ? " The site will keep trying." : ""}`;
         };
         if (f.get("action") === "roles") return view(await getRegistration(db, user.id) ? await roles(false) : "Register first.");
-        const v = { name: String(f.get("name") || ""), cust: String(f.get("cust") || "").trim(), military: String(f.get("military") || ""), branch: String(f.get("branch") || ""), xs: f.has("xs") };
+        const v = { name: String(f.get("name") || ""), cust: String(f.get("cust") || "").trim(), military: String(f.get("military") || ""), branch: String(f.get("branch") || "") };
         try {
-          const clean = cleanRegistration(v, { needXs: !!xsLink }), had = await getRegistration(db, user.id);
+          const clean = cleanRegistration(v), had = await getRegistration(db, user.id);
           // which driver they are: the one they're linked to already, else the iRacing ID they typed (a driver who
           // hasn't raced in GLR yet gets a driver record made, as on the Sign up page)
           if (!user.cust) {
@@ -2667,13 +2664,11 @@ const site = {
               rmsg = "Saved the driver roles. Press Test the bot to check them.";
             }
           } else if (act === "registration") {
-            const on = f.has("registration_open") ? "1" : "", xs = String(f.get("xs_link") || "").trim().slice(0, 300);
-            if (xs && !/^https:\/\/[^\s"<>]+$/.test(xs)) regMsg = "The Xtreme Scoring link should start with https://. Nothing was saved.";
-            else if (on && !await getSetting(db, "verified_role")) regMsg = "Save the Verified role first: registering gives that role. Nothing was saved.";
+            const on = f.has("registration_open") ? "1" : "";
+            if (on && !await getSetting(db, "verified_role")) regMsg = "Save the Verified role first: registering gives that role. Nothing was saved.";
             else if (on && !botConfigured(env)) regMsg = "The bot's password isn't in Cloudflare yet, so the site can't give roles. Nothing was saved.";
             else {
               if (on !== (await getSetting(db, "registration_open") || "")) { await setSetting(db, "registration_open", on); await logChange(db, { by, kind: "series", summary: on ? "Driver registration opened" : "Driver registration closed" }); }
-              if (xs !== (await getSetting(db, "xs_link") || "")) { await setSetting(db, "xs_link", xs); await logChange(db, { by, kind: "series", summary: xs ? "Xtreme Scoring link set for the Register page" : "Xtreme Scoring link removed from the Register page" }); }
               regMsg = on ? "Saved. Registration is open." : "Saved. Registration is closed: only you can use the Register page.";
             }
           } else if (act === "bot_test") report = await checkBot(env, await botPlan(db, env));
@@ -2709,7 +2704,7 @@ const site = {
         return settingsPage(cur.theme, cur.short, user, msg, await getSetting(db, "steward_role"), await getSetting(db, "producer_role"), await getSetting(db, "official_role"),
           { on: await getSetting(db, "help_off") !== "1", key: !!env.ANTHROPIC_API_KEY },
           { verified_role: await getSetting(db, "verified_role"), unverified_role: await getSetting(db, "unverified_role"), pitcrew_role: await getSetting(db, "pitcrew_role"), bot: botConfigured(env), msg: rmsg, report,
-            open: await getSetting(db, "registration_open") === "1", xs_link: await getSetting(db, "xs_link") || "", regMsg, count: await countRegistrations(db) });
+            open: await getSetting(db, "registration_open") === "1", regMsg, count: await countRegistrations(db) });
       }
       if (path === `${BASE}/history`) {
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/history`, 302);

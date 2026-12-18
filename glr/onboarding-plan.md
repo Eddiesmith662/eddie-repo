@@ -25,6 +25,7 @@ site gives the Verified role and the series roles in Discord by itself. #onboard
 | Pit Crew | A Discord role the site checks at signup |
 | Military or First Responder | Information only; the GLR Warrior role stays manual |
 | Email | Not asked |
+| Xtreme Scoring | Not asked: GLR HUB replaces it |
 | Manufacturer (Chevrolet, Ford, Toyota) | Not asked |
 | Registering | Once, for good; each season only the series sign up |
 | Joining a series | Any time while signups are open, including mid-season |
@@ -117,7 +118,7 @@ These will be given one at a time. Claude never sees the bot's password.
 
 ## Things assumed, to be confirmed
 
-- **Xtreme Scoring:** the Register page links to it with a tick box, "I've made my account". The site can't check it.
+- **Xtreme Scoring:** dropped (Eddie, Dec 18, 2026). GLR HUB replaces it, so the Register page doesn't mention it.
 - **New drivers with no races yet** type their iRacing ID, and the site can't confirm it with iRacing.
 - **Indy NXT** isn't on the site, so it can't be signed up for there until it's added. **Gen 4** is on the site and
   would be included.

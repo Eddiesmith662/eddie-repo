@@ -96,7 +96,7 @@ const SCHEMA = [
   // branch are private to Admins and the driver. roles_at: when the Verified role was given in Discord; until then
   // roles_error says why not, and roles_retry whether the timed job should try again.
   `CREATE TABLE IF NOT EXISTS registrations (discord_id TEXT PRIMARY KEY, cust_id INTEGER NOT NULL, name TEXT NOT NULL,
-     military INTEGER NOT NULL DEFAULT 0, branch TEXT NOT NULL DEFAULT '', xs INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT,
+     military INTEGER NOT NULL DEFAULT 0, branch TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT,
      roles_at TEXT, roles_error TEXT NOT NULL DEFAULT '', roles_retry INTEGER NOT NULL DEFAULT 0, roles_tries INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS picture_reads (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, discord_id TEXT NOT NULL, series_id INTEGER, races INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS picture_reads_who ON picture_reads (discord_id, at)`,
