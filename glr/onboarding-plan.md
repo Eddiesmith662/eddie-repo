@@ -22,6 +22,7 @@ site gives the Verified role and the series roles in Discord by itself. #onboard
 | Pit Crew | A Discord role the site checks at signup |
 | Military or First Responder | Information only; the GLR Warrior role stays manual |
 | Email | Not asked |
+| Manufacturer (Chevrolet, Ford, Toyota) | Not asked |
 | Registering | Once, for good; each season only the series sign up |
 | Joining a series | Any time while signups are open, including mid-season |
 | Signups for a new season | Closed until a Series Director opens them; closed by the director, or by the site when the season is over |
@@ -66,7 +67,8 @@ No driver sees anything yet.
 
 - Full time or part time is added to a signup.
 - Each series can ask one extra question with a list of answers, set by its Series Director. That covers the Sports Car
-  class and car list and the oval manufacturer (Chevrolet, Ford, Toyota).
+  class and car list. The oval manufacturer question (Chevrolet, Ford, Toyota) is not asked: Eddie dropped it on
+  Dec 18, 2026.
 - A Pit Crew series refuses a signup from someone without the Pit Crew role, with a link to
   goatlockerracing.org/pit-crew.
 - Approving a signup gives the series role. Declining or releasing takes it off.
@@ -108,7 +110,7 @@ These will be given one at a time. Claude never sees the bot's password.
 | Branch | Not kept | New, on the Register page |
 | Series you want, each Full Time or Part Time | Series signups, with no full or part time | Add full time / part time to a signup |
 | Sports Car: which class and car | Not asked | The series' extra question |
-| NASCAR / ARCA ovals: Chevrolet, Ford or Toyota | Not asked | The series' extra question |
+| NASCAR / ARCA ovals: Chevrolet, Ford or Toyota | Not asked | Dropped: not needed |
 
 ## Things assumed, to be confirmed
 
