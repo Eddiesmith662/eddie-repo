@@ -92,6 +92,12 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS help_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, discord_id TEXT NOT NULL, name TEXT, question TEXT NOT NULL, answer TEXT)`,
   `CREATE INDEX IF NOT EXISTS help_log_who ON help_log (discord_id, at)`,
   // schedule pictures sent to be read (Schedule tab): who and when, for the daily limit. The picture itself isn't kept.
+  // driver registration (Dec 2026, see register.js): one row per Discord account that has registered. military and
+  // branch are private to Admins and the driver. roles_at: when the Verified role was given in Discord; until then
+  // roles_error says why not, and roles_retry whether the timed job should try again.
+  `CREATE TABLE IF NOT EXISTS registrations (discord_id TEXT PRIMARY KEY, cust_id INTEGER NOT NULL, name TEXT NOT NULL,
+     military INTEGER NOT NULL DEFAULT 0, branch TEXT NOT NULL DEFAULT '', xs INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT,
+     roles_at TEXT, roles_error TEXT NOT NULL DEFAULT '', roles_retry INTEGER NOT NULL DEFAULT 0, roles_tries INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS picture_reads (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, discord_id TEXT NOT NULL, series_id INTEGER, races INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS picture_reads_who ON picture_reads (discord_id, at)`,
   `CREATE TABLE IF NOT EXISTS announcer_shows (discord_id TEXT PRIMARY KEY, show TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
@@ -594,7 +600,7 @@ export async function deleteSeries(db, id) {
     del(`DELETE FROM discord_queue WHERE series_id = ?1`),
     del(`DELETE FROM events WHERE series_id = ?1`), del(`DELETE FROM seasons WHERE series_id = ?1`), del(`DELETE FROM series WHERE id = ?1`),
     db.prepare(`DELETE FROM driver_names WHERE cust_id NOT IN (SELECT cust_id FROM results)`),
-    db.prepare(`DELETE FROM drivers WHERE cust_id NOT IN (SELECT cust_id FROM results)`),
+    db.prepare(`DELETE FROM drivers WHERE cust_id NOT IN (SELECT cust_id FROM results)${KEEP_DRIVERS}`),
   ]);
   return { id, shortName: sr.short_name, slug: sr.slug, past: !!sr.past, ...size };
 }
@@ -772,6 +778,10 @@ export async function checkKey(db, key, kind = "overlay", count = true) {
   return row;
 }
 
+// A driver with no races left is kept when a Discord account is linked to them, or they're on a series' driver list or
+// signed up: a new driver who registers has no races yet (Dec 2026; removing any race used to delete their record).
+const KEEP_DRIVERS = ` AND cust_id NOT IN (SELECT cust_id FROM driver_links) AND cust_id NOT IN (SELECT cust_id FROM roster) AND cust_id NOT IN (SELECT cust_id FROM signups)`;
+
 // remove a race: its results, penalties, fixes, protests and decisions. Drivers left with no races go too.
 export async function deleteEvent(db, sub) {
   await ensureSchema(db);
@@ -783,7 +793,7 @@ export async function deleteEvent(db, sub) {
     db.prepare(`DELETE FROM results WHERE subsession_id = ?`).bind(sub),
     db.prepare(`DELETE FROM events WHERE subsession_id = ?`).bind(sub),
     db.prepare(`DELETE FROM driver_names WHERE cust_id NOT IN (SELECT cust_id FROM results)`),
-    db.prepare(`DELETE FROM drivers WHERE cust_id NOT IN (SELECT cust_id FROM results)`),
+    db.prepare(`DELETE FROM drivers WHERE cust_id NOT IN (SELECT cust_id FROM results)${KEEP_DRIVERS}`),
   ]);
 }
 

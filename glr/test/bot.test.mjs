@@ -125,7 +125,7 @@ test("Settings: the driver roles are saved, staff roles are refused, and Test th
   await s.signIn();
   await s.post("/settings", { theme: "glr", short: "GLR", steward_role: R.race, producer_role: "", official_role: "" });
   let page = (await s.page("/settings")).html;
-  assert.match(plain(page), /Driver roles in Discord .* This is step 1: the site gives no role to anyone yet\./);
+  assert.match(plain(page), /Driver roles in Discord .* The site gives a role only when a driver registers, and only once registration is open/);
   assert.match(plain(page), /Not set up yet: the bot's password isn't in Cloudflare/);
   // not a role ID, a staff role, the same role twice: nothing is saved
   const save = f => s.post("/settings", { action: "roles", verified_role: "", unverified_role: "", pitcrew_role: "", ...f });
