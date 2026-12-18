@@ -129,6 +129,9 @@ const ADDED = [
   ["series", "short_name", "TEXT NOT NULL DEFAULT ''"], ["series", "slug", "TEXT NOT NULL DEFAULT ''"], ["series", "role_id", "TEXT NOT NULL DEFAULT ''"],
   ["series", "hook_results", "TEXT NOT NULL DEFAULT ''"], ["series", "hook_standings", "TEXT NOT NULL DEFAULT ''"], ["series", "hook_penalties", "TEXT NOT NULL DEFAULT ''"],
   ["series", "hidden", "INTEGER NOT NULL DEFAULT 0"], ["series", "logo_at", "TEXT NOT NULL DEFAULT ''"],   // Add series (Nov 2026)
+  // driver onboarding (Dec 2026): the Discord role a series' drivers get, and whether the series needs a Pit Crew
+  // membership. (role_id above is an older, unused column: not this.)
+  ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
   // reusing a league ID (Nov 2026): a series set aside as a past series, the league it had and until when; and a
   // series that took over a league ID another series had before
   ["discord_queue", "card_waits", "INTEGER"],          // times a standings post has waited its turn for a picture
@@ -637,6 +640,10 @@ export async function moveSeason(db, seasonId, fromId, toId) {
   st.push(db.prepare(`UPDATE seasons SET series_id = ?2 WHERE id = ?1`).bind(seasonId, toId));
   await db.batch(st);
   return { name: se.name, to: to.short_name };
+}
+export async function setSeriesDiscord(db, id, { driverRole = "", needsPitCrew = false } = {}) {
+  await ensureSchema(db);
+  await db.prepare(`UPDATE series SET driver_role = ?, needs_pitcrew = ? WHERE id = ?`).bind(String(driverRole || ""), needsPitCrew ? 1 : 0, id).run();
 }
 export async function setSeriesHidden(db, id, on) {
   await ensureSchema(db);

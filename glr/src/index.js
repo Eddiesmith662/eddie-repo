@@ -48,7 +48,7 @@ import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } 
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, deleteSeries, seriesSize, placeEvent, moveSeason, pointsExtras,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -63,6 +63,7 @@ import { pointsHealth } from "./pointscheck.js";
 import { computeStats, leaders, COLUMNS } from "./stats.js";
 import { THEMES, themeOf } from "./themes.js";
 import { ASSETS } from "./assets.js";
+import { botConfigured, checkBot, isRoleId } from "./bot.js";
 import { parseExport, parseOverlay } from "./parse.js";
 import { configured, login, callback, currentUser, logout, canEdit, canSteward, cookies,
   raceControlUser, overlayUser, recheckRoles, BLOCK_MSG, PROGRAMS, linkStart, linkPoll, linkFind, linkAllow, programSignOut, listProgramSessions, revokeProgramSession } from "./auth.js";
@@ -304,7 +305,10 @@ function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRol
     <label for="sl">Address: glrhub.app/…</label><input type="text" id="sl" name="slug" value="${esc(sr.slug)}" maxlength="40">
     <p class="tag">Changing the address breaks old links to this series. Race and driver links aren't affected.</p>
     ${user && user.admin ? `<input type="hidden" name="teams_form" value="1"><label class="chk"><input type="checkbox" name="teams"${sr.teams ? " checked" : ""}> Team points (the Warrior points system): a Teams tab with team standings</label>
-    <label class="chk"><input type="checkbox" name="hidden"${sr.hidden ? " checked" : ""}> Hide from the Series List: off the home page, the all-series Schedule and Drivers pages and Sign up. It still works by its own link, results still arrive, and Admins and its Series Directors still see it.</label>` : ""}
+    <label class="chk"><input type="checkbox" name="hidden"${sr.hidden ? " checked" : ""}> Hide from the Series List: off the home page, the all-series Schedule and Drivers pages and Sign up. It still works by its own link, results still arrive, and Admins and its Series Directors still see it.</label>
+    <label for="dr">Drivers' Discord role (role ID)</label><input type="text" id="dr" name="driver_role" value="${esc(sr.driver_role || "")}" maxlength="25" inputmode="numeric" style="max-width:260px">
+    <p class="tag">The role this series' drivers have in the GLR Discord (Server Settings › Roles › right-click the role › Copy Role ID). <b>Nothing uses it yet:</b> it's for driver onboarding, where an approved signup will get this role. The site owner can check it with Test the bot on Settings.</p>
+    <label class="chk"><input type="checkbox" name="needs_pitcrew"${sr.needs_pitcrew ? " checked" : ""}> Needs Pit Crew membership: signing up for this series will need the Pit Crew role in Discord. Nothing checks it yet.</label>` : ""}
     ${user && user.admin ? `<p class="stw"><b>Series directors:</b> ${directors.length ? directors.map(d => esc(d.name || d.discord_id)).join(", ") : "none yet"}. <a href="${BASE}/accounts">Assign on the Accounts page</a>.</p>
     <p class="tag">Series Directors need the Series Director role in Discord too. They change only their series: its rules, penalties, results uploads and this page.</p>` : ""}
     <p><button class="btn">Save</button></p></form>
@@ -1404,7 +1408,53 @@ function historyPage(rows, user, only = null, choices = []) {
   return page("History", body, { user });
 }
 
-function settingsPage(cur, short, user, msg = "", stewardRole = "", producerRole = "", officialRole = "", help = { on: true, key: false }) {
+// The roles the bot must never be able to give: the staff roles and Pit Crew (a paid membership). Used to refuse them
+// as driver roles and to warn when the bot's role sits above one of them.
+async function staffRoles(db, env) {
+  return [["Admin", env.DISCORD_ROLE_ID], ["Race Control", await getSetting(db, "steward_role")], ["Producer", await getSetting(db, "producer_role")],
+    ["Series Director", await getSetting(db, "official_role")], ["Pit Crew", await getSetting(db, "pitcrew_role")]].filter(x => x[1]).map(([label, id]) => ({ label, id: String(id) }));
+}
+// what the site wants the bot to give (Verified, Unverified, each series' driver role) and what it must not reach
+async function botPlan(db, env) {
+  const managed = [["Verified", await getSetting(db, "verified_role")], ["Unverified", await getSetting(db, "unverified_role")]].filter(x => x[1]).map(([label, id]) => ({ label, id }));
+  for (const s of await listSeries(db)) if (s.driver_role) managed.push({ label: `${s.short_name} drivers`, id: s.driver_role });
+  return { managed, protect: await staffRoles(db, env) };
+}
+const BOT_STATE = { ok: ["Can give it", "good"], missing: ["No role with that ID in the server", "bad"], above: ["Can't: this role is at or above the bot's role. Drag the bot's role above it", "bad"],
+  managed: ["Can't: Discord looks after this role itself (another bot's role, or boosters)", "bad"], everyone: ["That's the server's @everyone, not a role", "bad"] };
+// the Test the bot report: changes nothing in Discord
+function botReport(rep) {
+  if (!rep) return "";
+  if (!rep.ok) return `<div class="msg bad">${esc(rep.error)}</div>`;
+  const bad = [];
+  if (!rep.canManage) bad.push("The bot doesn't have the Manage Roles permission, so it can't give any role. In Discord: Server Settings › Roles › the bot's role › Permissions › Manage Roles.");
+  if (rep.admin) bad.push("The bot has the Administrator permission. It only needs Manage Roles: take Administrator off its role.");
+  else if (rep.extra) bad.push("The bot's role has other permissions too. It only needs Manage Roles: turn the others off.");
+  if (rep.exposed.length) bad.push(`The bot's role sits above ${rep.exposed.join(", ")}, so Discord would let it give ${rep.exposed.length === 1 ? "that role" : "those roles"}. The site never does, but drag the bot's role below ${rep.exposed.length === 1 ? "it" : "them"} to be safe.`);
+  const rows = rep.roles.map(r => { const [t, c] = r.state === "ok" && !rep.canManage ? ["Below the bot's role, but the bot has no Manage Roles permission", "bad"] : BOT_STATE[r.state];
+    return `<tr><td>${esc(r.label)}</td><td>${esc(r.name || "")}<br><span class="tag">${esc(r.id)}</span></td><td style="white-space:normal"><span class="st ${c}">${c === "good" ? "OK" : "Problem"}</span> ${t}</td></tr>`; }).join("");
+  const allGood = rep.canManage && !bad.length && rep.roles.length && rep.roles.every(r => r.state === "ok");
+  return `<div class="msg ${allGood ? "ok" : "bad"}">${allGood ? "The bot is ready: it can give every role below, and nothing it shouldn't." : "The bot was reached, but something needs fixing. See below."}</div>
+    <p class="tag" style="white-space:normal">Bot: <b>${esc(rep.bot.name)}</b>. Its highest role in the server: <b>${rep.top ? esc(rep.top.name) : "none (only @everyone)"}</b>. Tested just now; nothing was changed in Discord.</p>
+    ${bad.length ? `<ul class="todo">${bad.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}
+    ${rep.roles.length ? `<div class="wrap"><table><tr><th>For</th><th>Role in Discord</th><th>Can the bot give it?</th></tr>${rows}</table></div>` : `<p class="hint">No roles to test yet: save the Verified role above, or a series' drivers' role on its Edit series page.</p>`}
+    ${rep.reach.length ? `<p class="tag" style="white-space:normal"><b>Other roles Discord would let the bot give</b> (they're below its role): ${rep.reach.map(esc).join(", ")}. The site only ever gives the roles in the table. If a role here matters, like GLR Warrior, drag the bot's role below it.</p>` : rep.canManage ? `<p class="tag">Discord wouldn't let the bot give any other role. Good.</p>` : ""}`;
+}
+function driverRolesHtml(roles) {
+  const box = (name, label, hint) => `<label for="r_${name}">${label}</label><input type="text" id="r_${name}" name="${name}" value="${esc(roles[name] || "")}" maxlength="25" inputmode="numeric" style="max-width:260px"><p class="tag" style="white-space:normal">${hint}</p>`;
+  return `<h2 id="roles">Driver roles in Discord</h2>
+  <p class="tag" style="white-space:normal">For driver onboarding: drivers will register on the site, and the site's Discord bot will give them their roles. <b>This is step 1: the site gives no role to anyone yet.</b> Here you say which roles are which, and test that the bot can reach them. Each series' own drivers' role is on its Edit series page.</p>
+  ${roles.msg ? `<div class="msg ${/^Saved/.test(roles.msg) ? "ok" : "bad"}">${esc(roles.msg)}</div>` : ""}
+  <form method="post" action="#roles"><input type="hidden" name="action" value="roles">
+  ${box("verified_role", "Verified role (role ID)", "Given when a driver finishes registering.")}
+  ${box("unverified_role", "Unverified role (role ID)", "Taken off when a driver finishes registering. Leave empty if there isn't one.")}
+  ${box("pitcrew_role", "Pit Crew role (role ID)", "Checked when a driver signs up for a series that needs Pit Crew membership. The site only looks at this role; it never gives it.")}
+  <p><button class="btn">Save driver roles</button></p></form>
+  <form method="post" action="#roles"><input type="hidden" name="action" value="bot_test"><p><button class="btn ghost">Test the bot</button> <span class="tag">${roles.bot ? "Asks Discord what the bot can do. Changes nothing." : "<b>Not set up yet:</b> the bot's password isn't in Cloudflare (the DISCORD_BOT_TOKEN secret)."}</span></p></form>
+  ${botReport(roles.report)}`;
+}
+
+function settingsPage(cur, short, user, msg = "", stewardRole = "", producerRole = "", officialRole = "", help = { on: true, key: false }, roles = {}) {
   let body = `<h1>Site settings</h1><p class="sub">How the site looks for everyone.</p>${msg ? `<div class="msg ${/^Saved/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>` : ""}
   <form method="post"><fieldset><legend>Theme</legend>${Object.entries(THEMES).map(([k, t]) => `<label class="chk"><input type="radio" name="theme" value="${k}"${k === cur ? " checked" : ""}>
     <span><b>${esc(t.label)}</b> <span class="tag">${esc(t.note)}</span> <a href="${BASE}?theme=${k}" target="_blank">Preview</a></span></label>`).join("")}</fieldset>
@@ -1419,6 +1469,7 @@ function settingsPage(cur, short, user, msg = "", stewardRole = "", producerRole
     <span><b>Help</b> (the bubble in the bottom-right corner) for Series Directors, Race Control and Admins: an AI helper that answers questions about using the site (it can't see or change anything). <a href="${BASE}/help/log">What people asked</a></span></label>
     ${help.key ? "" : `<p class="tag"><b>Not working yet:</b> the Anthropic API key isn't in Cloudflare (the ANTHROPIC_API_KEY secret), so Help stays hidden.</p>`}</fieldset>
   <p><button class="btn">Save</button></p></form>
+  ${driverRolesHtml(roles)}
   ${user.ownerSet ? `<p class="tag"><b>Overlord only.</b> Only you see this page, Overlay keys, the Help chat's question log, the Overlay block column on Accounts, and History for accounts, settings and keys. Admins keep everything else. You're the overlord because your Discord user ID is the OVERLORD_ID secret in Cloudflare.</p>` : ""}`;
   return page("Site settings", body, { user });
 }
@@ -2473,12 +2524,31 @@ const site = {
       if (path === `${BASE}/settings`) {
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/settings`, 302);
         if (!user.overlord) return notFound("Check the link.", user);        // overlord only
-        let msg = "";
+        let msg = "", rmsg = "", report = null;
         if (request.method === "POST") {
           if (!sameOrigin(request, url)) return notFound("Save from this page.", user);
           const f = await request.formData(), theme = String(f.get("theme") || ""), short = String(f.get("short") || "").trim().slice(0, 20);
           const rc = String(f.get("steward_role") || "").trim(), pr = String(f.get("producer_role") || "").trim(), so = String(f.get("official_role") || "").trim();
-          if (!THEMES[theme]) msg = "Pick a theme.";
+          const act = String(f.get("action") || ""), by = `discord:${user.id}:${user.name}`;
+          if (act === "roles") {
+            // which Discord roles are the drivers' roles: saved here, tested with Test the bot
+            const KEYS = [["verified_role", "Verified"], ["unverified_role", "Unverified"], ["pitcrew_role", "Pit Crew"]];
+            const v = Object.fromEntries(KEYS.map(([k]) => [k, String(f.get(k) || "").trim()])), staff = (await staffRoles(db, env)).filter(x => x.label !== "Pit Crew");
+            const wrong = KEYS.find(([k]) => v[k] && !isRoleId(v[k])), clash = KEYS.map(([k, label]) => ({ label, hit: staff.find(x => x.id === v[k]) })).find(x => x.hit);
+            const set = KEYS.map(([k]) => v[k]).filter(Boolean), taken = (await listSeries(db)).find(s => s.driver_role && set.includes(s.driver_role));
+            if (wrong) rmsg = `The ${wrong[1]} role should be a Discord role ID (numbers only), or empty. Nothing was saved.`;
+            else if (clash) rmsg = `The ${clash.label} role can't be the ${clash.hit.label} role. Nothing was saved.`;
+            else if (new Set(set).size !== set.length) rmsg = "Verified, Unverified and Pit Crew have to be three different roles. Nothing was saved.";
+            else if (taken) rmsg = `That role is already ${taken.short_name}'s drivers' role. Nothing was saved.`;
+            else {
+              for (const [k, label] of KEYS) if (v[k] !== (await getSetting(db, k) || "")) {
+                await setSetting(db, k, v[k]);
+                await logChange(db, { by, kind: "series", summary: v[k] ? `${label} role (Discord) set to ${v[k]}` : `${label} role (Discord) removed` });
+              }
+              rmsg = "Saved the driver roles. Press Test the bot to check them.";
+            }
+          } else if (act === "bot_test") report = await checkBot(env, await botPlan(db, env));
+          else if (!THEMES[theme]) msg = "Pick a theme.";
           else if (rc && !/^\d{5,25}$/.test(rc)) msg = "The Race Control role should be a Discord role ID (numbers only), or empty.";
           else if (pr && !/^\d{5,25}$/.test(pr)) msg = "The Producer role should be a Discord role ID (numbers only), or empty.";
           else if (so && !/^\d{5,25}$/.test(so)) msg = "The Series Director role should be a Discord role ID (numbers only), or empty.";
@@ -2508,7 +2578,8 @@ const site = {
         }
         const cur = await siteTheme(db, new URL(url.origin + BASE));
         return settingsPage(cur.theme, cur.short, user, msg, await getSetting(db, "steward_role"), await getSetting(db, "producer_role"), await getSetting(db, "official_role"),
-          { on: await getSetting(db, "help_off") !== "1", key: !!env.ANTHROPIC_API_KEY });
+          { on: await getSetting(db, "help_off") !== "1", key: !!env.ANTHROPIC_API_KEY },
+          { verified_role: await getSetting(db, "verified_role"), unverified_role: await getSetting(db, "unverified_role"), pitcrew_role: await getSetting(db, "pitcrew_role"), bot: botConfigured(env), msg: rmsg, report });
       }
       if (path === `${BASE}/history`) {
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/history`, 302);
@@ -2944,6 +3015,16 @@ const site = {
           }
           try {
             const who = `discord:${user.id}:${user.name}`;
+            if (user.admin && f.has("teams_form")) {
+              const dr = String(f.get("driver_role") || "").trim(), pit = f.has("needs_pitcrew");
+              if (dr && !isRoleId(dr)) throw new Error("The drivers' Discord role should be a role ID (numbers only), or empty. Nothing was saved.");
+              if (dr && (await staffRoles(db, env)).some(x => x.id === dr)) throw new Error(`That's the ${(await staffRoles(db, env)).find(x => x.id === dr).label} role. The site never gives staff or Pit Crew roles. Nothing was saved.`);
+              if (dr !== (sr.driver_role || "") || pit !== !!sr.needs_pitcrew) {
+                await setSeriesDiscord(db, sr.id, { driverRole: dr, needsPitCrew: pit });
+                if (dr !== (sr.driver_role || "")) await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: dr ? `Drivers' Discord role set to ${dr}` : "Drivers' Discord role removed" });
+                if (pit !== !!sr.needs_pitcrew) await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: pit ? "Marked as needing Pit Crew membership" : "No longer needs Pit Crew membership" });
+              }
+            }
             if (user.admin && f.has("teams_form") && f.has("hidden") !== !!sr.hidden) {
               await setSeriesHidden(db, sr.id, f.has("hidden"));
               await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: f.has("hidden") ? "Hidden from the Series List" : "Shown on the Series List again" });
