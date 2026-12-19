@@ -115,6 +115,28 @@ class TickerComesBack(unittest.TestCase):
         finally:
             server.STATE.set_live(live)
 
+    def test_a_small_field_keeps_the_ticker_at_its_full_height(self):
+        # Dec 19, 2026: with 5 to 10 cars the ticker was so short that the telemetry box, which rises over its bottom,
+        # covered all of it. The ticker now stays as tall as its "Rows shown" (20), with empty rows under the field.
+        live = dict(server.STATE.live)
+        small = sorted((c for c in live["cars"] if c.get("pos")), key=lambda c: c["pos"])[:6]
+        full = int(server.STATE.settings.get("towerRows") or 20) * 34
+        try:
+            server.STATE.set_live(dict(live, cars=small, camCarIdx=small[0]["idx"]))
+            self.ticker(True)
+            self.page.wait_for_function("h => document.getElementById('tRows').style.height === h + 'px'", arg=full, timeout=5000)
+            self.assertEqual(self.page.evaluate("document.querySelectorAll('#tRows .row').length"), 6)
+            server.STATE.update_settings({"show": {"telemetry": True}})
+            self.page.wait_for_function("document.getElementById('telem').classList.contains('on')", timeout=5000)
+            time.sleep(0.8)
+            # the telemetry box starts below the last car's row
+            gap = self.page.evaluate("""() => { const rows = [...document.querySelectorAll('#tRows .row')];
+                return document.getElementById('telem').getBoundingClientRect().top - Math.max(...rows.map(r => r.getBoundingClientRect().bottom)); }""")
+            self.assertGreaterEqual(gap, 0)
+        finally:
+            server.STATE.update_settings({"show": {"telemetry": False}})
+            server.STATE.set_live(live)
+
     def test_a_ticker_that_came_up_fine_is_left_alone(self):
         self.bring_up_stuck("")
         self.assertEqual(self.page.evaluate("document.querySelector('#tower .sub').getAttribute('style') || ''"), "")

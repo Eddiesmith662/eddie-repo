@@ -12,3 +12,7 @@ How it works (CLAUDE.md, "Three chats, one repo"):
   VERSION bump).
 
 ## Notes
+
+Ticker with a small field: the ticker now stays as tall as its "Rows shown" setting (20 by default), with empty rows
+under the cars. Before, with 5 to 10 cars it was so short that Telemetry, which rises over the bottom of the ticker,
+covered the whole field. For a shorter ticker, lower "Rows shown" on the Race tab.

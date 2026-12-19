@@ -132,6 +132,10 @@
   #tower.f-red .head::after { background: #E11; }
   #tower.f-checkered .head::after { background: repeating-conic-gradient(#111 0 25%, #fff 0 50%) 0 0/8px 8px; }
   #tower .rows { position: relative; overflow: hidden; transition: height .4s ease; }
+  /* a small field: empty rows under the cars, down to the ticker's "Rows shown" height, so what rises over the bottom
+     of the ticker (telemetry, live points, race off pit road) doesn't cover the whole field (Dec 19 2026) */
+  #tRows .fill { position: absolute; left: 0; right: 0; background: repeating-linear-gradient(var(--grey80) 0 34px, var(--grey80b) 34px 68px); }
+  #tRows .fill.odd { background: repeating-linear-gradient(var(--grey80b) 0 34px, var(--grey80) 34px 68px); }
   /* caution: a yellow CAUTION band opens under the lap line, and the rows flash solid yellow for a moment */
   #tower .cbar { position: relative; height: 0; overflow: hidden; background: var(--yellow); color: #111; text-align: center; font-size: 16px; letter-spacing: 3px;
                  line-height: 26px; text-transform: uppercase; transition: height .35s cubic-bezier(.3,.8,.3,1); }
@@ -1093,6 +1097,16 @@ function renderTower() {
     el.classList.toggle('hot', !!(c.qual && c.qual.hot));
   });
   for (const [key, el] of rowEls) if (!seen.has(key)) { el.remove(); rowEls.delete(key); }
+  // a small field: the ticker stays as tall as its "Rows shown", with empty rows under the cars. With 5 to 10 cars
+  // it was so short that the telemetry box, which rises over its bottom, covered all of it (Dec 19 2026).
+  const full = max * 34, cars = items.filter(it => it.c);
+  let fill = rowsEl.querySelector(':scope > .fill');
+  if (y < full) {
+    if (!fill) { fill = document.createElement('div'); fill.className = 'fill'; rowsEl.appendChild(fill); }
+    fill.style.top = y + 'px'; fill.style.height = (full - y) + 'px';
+    fill.classList.toggle('odd', cars.length > 0 && cars[cars.length - 1].i % 2 === 0);    // carries on the rows' stripes
+    y = full;
+  } else if (fill) fill.remove();
   rowsEl.style.height = y + 'px';
   renderPits(items.filter(it => it.c));
 }
