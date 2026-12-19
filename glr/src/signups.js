@@ -296,7 +296,7 @@ export async function closeFinishedRounds(db, now = Date.now()) {
   const rounds = (await db.prepare(`SELECT r.*, sr.short_name FROM signup_rounds r JOIN series sr ON sr.id = r.series_id WHERE r.closed_at IS NULL AND r.auto_closed_at IS NULL`).all()).results, closed = [];
   for (const r of rounds) {
     const last = await db.prepare(`SELECT s.starts_at, e.status FROM schedule s LEFT JOIN events e ON e.subsession_id = s.subsession_id
-        WHERE s.series_id = ?1 AND s.starts_at >= ?2 AND (e.season_id IS NULL OR ?3 IS NULL OR e.season_id <> ?3) ORDER BY s.starts_at DESC LIMIT 1`).bind(r.series_id, r.keep_at, r.from_season).first();
+        WHERE s.series_id = ?1 AND s.starts_at >= ?2 AND (COALESCE(e.season_id, s.season) IS NULL OR ?3 IS NULL OR COALESCE(e.season_id, s.season) <> ?3) ORDER BY s.starts_at DESC LIMIT 1`).bind(r.series_id, r.keep_at, r.from_season).first();
     if (!last || last.status !== "official") continue;
     const at = new Date(now).toISOString();
     await db.prepare(`UPDATE signup_rounds SET closed_at = ?, auto_closed_at = ? WHERE id = ? AND closed_at IS NULL`).bind(at, at, r.id).run();

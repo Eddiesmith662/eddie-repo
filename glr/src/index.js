@@ -52,7 +52,7 @@ import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, i
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
-  seriesEvents, allSeriesEvents, listRoster, addRoster, removeRoster, listSchedule, upcoming, addSchedule, addScheduleLines, deleteSchedule,
+  seriesEvents, allSeriesEvents, listRoster, addRoster, removeRoster, listSchedule, SEASON_GAP, upcoming, addSchedule, addScheduleLines, deleteSchedule,
   scheduleEntry, linkScheduleTo, getSetting, setSetting, editSchedule, logPicture, picturesToday,
   linkDriver, unlinkDriver, setLink, linkedAccount, listAccounts, listClaims, decideClaim, getTeams, saveTeams, setSeriesTeams, listBlocks, setBlock, missedResults, announcerShow, addSeries, setSeriesHidden, setLogo, getLogo, logHelp, helpToday, listHelp, setEventSeason, saveProfile, PROFILE_FIELDS, driversForMatching, directorOf, listDirectors, setDirector, accountRoles, searchDrivers, normName, decisionsFor, fileProtest, listProtests, getProtest, setProtestStatus, listDecisions, addDecision, editDecision, deleteDecision,
   saveRaceCalls, raceCalls } from "./db.js";
@@ -898,13 +898,16 @@ function schedulePage(sr, rows, winners, user, msg = "", upName = "", reader = f
       <label>Date<input type="date" name="date" value="${et(r.starts_at).date}" required></label><label>Start (Eastern)<input type="time" name="time" value="${et(r.starts_at).time}" required></label>
       <label>Track<input type="text" name="track" value="${esc(r.track)}" maxlength="100" required></label><label>Layout<input type="text" name="layout" value="${esc(r.layout)}" maxlength="60" placeholder="Oval, Road Course…"></label>
       <label>Length<input type="text" name="length" value="${esc(r.length)}" maxlength="40" placeholder="100 laps or 115 min"></label><label>Notes<input type="text" name="notes" value="${esc(r.notes)}" maxlength="120"></label>
+      ${seasons.length > 1 && !r.subsession_id ? `<label>Season<select name="season">${seasons.some(se => se.id === r.season_id) ? "" : `<option value="">Not in a season yet</option>`}${seasons.map(se => `<option value="${se.id}"${se.id === r.season_id ? " selected" : ""}>${esc(se.name)}${se.upcoming ? " (upcoming)" : ""}</option>`).join("")}</select></label>` : ""}
       <button class="btn">Save</button></form></td></tr>` : "";
   const len = r => esc(r.length || (r.result_laps ? `${r.result_laps} laps` : ""));
   // The whole season in one table, first race to last (Nov 2026; before, upcoming races had their own section on top
   // and completed ones were listed newest first). A race with results belongs to its season. Races still to come join
   // the season being raced, unless they start more than SEASON_GAP days after its last race: then they're the next
   // season's. Seasons that are over are folded away underneath, newest first.
-  const SEASON_GAP = 35 * 864e5, blocks = [];
+  // (Dec 2026: each line now keeps its season, see scheduleSeasons in db.js. A series with the season box lists the
+  // picked season's lines; these date groups are what a series with one season still shows.)
+  const blocks = [];
   for (const r of rows) {
     const cur = blocks[blocks.length - 1], prev = cur && cur.rows[cur.rows.length - 1];
     const fresh = !cur || (r.season_id ? cur.season && cur.season !== r.season_id
@@ -926,16 +929,14 @@ function schedulePage(sr, rows, winners, user, msg = "", upName = "", reader = f
   const count = b => `${b.rows.length} race${b.rows.length === 1 ? "" : "s"}`;
   if (!rows.length) body += `<p class="hint">No races on the schedule yet.${edit ? " Add them below." : ""}</p>`;
   if (seasons.length > 1 && season) {
-    // With the season box: only the picked season's races. A block of races with results is its season's; races still to
-    // come that the grouping above calls the next season's are the upcoming season's. A block that fits neither shows
-    // with the season being raced, so no line is ever hidden.
-    const upSeason = seasons.find(se => se.upcoming);
-    blocks.forEach(b => { b.belongs = b.season || (upSeason ? upSeason.id : 0); });
-    const shown = blocks.filter(b => b.belongs === season.id || (!seasons.some(se => se.id === b.belongs) && season === seasons[0]));
-    if (rows.length && !shown.length) body += `<p class="hint">No races on the schedule for ${esc(season.name)} yet.${edit ? " Add them below." : ""}</p>`;
-    shown.forEach(b => { body += `<h2>${esc(b.name || (b.belongs === season.id ? season.name : "Next season"))} <span class="tag">${count(b)}</span></h2>` + table(b.rows); });
+    // With the season box: the picked season's lines, in date order. A line that has no season yet (races far ahead, with
+    // no upcoming season added for them) shows with the season being raced, so no line is ever hidden.
+    const mine = rows.filter(r => r.season_id === season.id), loose = season === seasons[0] ? rows.filter(r => !seasons.some(se => se.id === r.season_id)) : [];
+    if (rows.length && !mine.length && !loose.length) body += `<p class="hint">No races on the schedule for ${esc(season.name)} yet.${edit ? " Add them below." : ""}</p>`;
+    if (mine.length) body += `<h2>${esc(season.name)} <span class="tag">${count({ rows: mine })}</span></h2>` + table(mine);
+    if (loose.length) body += `<h2>Not in a season yet <span class="tag">${count({ rows: loose })}</span></h2>${edit ? `<p class="tag">These are too far after ${esc(season.name)} to be part of it. Add the next season on the Rules tab and they join it, or pick a season on each line's Edit.</p>` : ""}` + table(loose);
     // the next race is in another season: say where, so nobody thinks there's nothing coming
-    const nb = next && !shown.some(b => b.rows.includes(next)) ? blocks.find(b => b.rows.includes(next)) : null, ns = nb && seasons.find(se => se.id === nb.belongs);
+    const ns = next && !mine.includes(next) && !loose.includes(next) ? seasons.find(se => se.id === next.season_id) || seasons[0] : null;
     if (ns) body += `<p class="tag">Next race: ${esc(next.track)}, ${when(next.starts_at)}, in <a href="${BASE}/${esc(sr.slug)}/schedule?season=${ns.id}">${esc(ns.name)}</a>.</p>`;
     else if (rows.length && !up.length) body += `<p class="hint">No upcoming races on the schedule.${edit ? " Add them below." : ""}</p>`;
   } else {
@@ -944,7 +945,7 @@ function schedulePage(sr, rows, winners, user, msg = "", upName = "", reader = f
     const over = blocks.slice(0, firstLive).reverse();
     if (over.length) body += `<details><summary>Earlier seasons (${count({ rows: over.flatMap(b => b.rows) })})</summary>${over.map(b => `<h2>${esc(b.name || "Earlier races")} <span class="tag">${count(b)}</span></h2>` + table(b.rows)).join("")}</details>`;
   }
-  if (edit) body += `<h2>Add races</h2><form method="post"><div class="grid"><label>Date<br><input type="date" name="date" required></label>
+  if (edit) body += `<h2>Add races${seasons.length > 1 && season ? ` to ${esc(season.name)}` : ""}</h2>${seasons.length > 1 && season ? `<p class="tag">Races added here go into ${esc(season.name)}, the season picked in the box above. Pick another season there first to add to it.</p>` : ""}<form method="post"><div class="grid"><label>Date<br><input type="date" name="date" required></label>
       <label>Start (Eastern)<br><input type="time" name="time" value="20:00" required></label></div>
       <label for="st">Track</label><input type="text" id="st" name="track" maxlength="100" required>
       <div class="grid"><label>Layout (optional)<br><input type="text" name="layout" maxlength="60" placeholder="Oval, Road Course…"></label>
@@ -2987,9 +2988,13 @@ const site = {
         if (request.method === "POST" && !api) {
           if (!canEdit(user, sr) || !sameOrigin(request, url)) return notFound("You can't change this series.", user);
           const f = await request.formData(), who = `discord:${user.id}:${user.name}`;
+          // Races added go into the season the season box shows (Dec 2026); a series with one season has no box, and its
+          // lines are placed by date. A line's own season can be changed on its Edit line.
+          const pSeasons = await seasonsOf(db, sr.id), into = pSeasons.length > 1 ? pickSeason(pSeasons, url) : null;
+          const moved = pSeasons.find(se => se.id === Number(f.get("season")));
           try {
             if (f.get("edit")) {
-              const r = await editSchedule(db, sr.id, Number(f.get("edit")), { date: f.get("date"), time: f.get("time"), track: f.get("track"), layout: f.get("layout"), length: f.get("length"), notes: f.get("notes") });
+              const r = await editSchedule(db, sr.id, Number(f.get("edit")), { date: f.get("date"), time: f.get("time"), track: f.get("track"), layout: f.get("layout"), length: f.get("length"), notes: f.get("notes"), season: moved ? moved.id : null });
               await logChange(db, { by: who, seriesId: sr.id, kind: "schedule", summary: `Schedule line changed: ${r.track}, ${day(r.at)}` });
               msg = `Saved ${r.track}.`;
             } else if (f.get("remove")) {
@@ -2997,13 +3002,13 @@ const site = {
               if (r) await logChange(db, { by: who, seriesId: sr.id, kind: "schedule", summary: `Removed from the schedule: ${r.track}, ${day(r.starts_at)}` });
               msg = "Removed.";
             } else if (f.has("bulk")) {
-              const n = await addScheduleLines(db, sr.id, f.get("bulk"), who);
-              await logChange(db, { by: who, seriesId: sr.id, kind: "schedule", summary: `${n} race${n === 1 ? "" : "s"} added to the schedule` });
-              msg = `Added ${n} race${n === 1 ? "" : "s"}.`;
+              const n = await addScheduleLines(db, sr.id, f.get("bulk"), who, into && into.id);
+              await logChange(db, { by: who, seriesId: sr.id, kind: "schedule", summary: `${n} race${n === 1 ? "" : "s"} added to the schedule${into ? ` (${into.name})` : ""}` });
+              msg = `Added ${n} race${n === 1 ? "" : "s"}${into ? ` to ${into.name}` : ""}.`;
             } else {
-              const r = await addSchedule(db, sr.id, { date: f.get("date"), time: f.get("time"), track: f.get("track"), layout: f.get("layout"), length: f.get("length"), notes: f.get("notes") }, who);
-              await logChange(db, { by: who, seriesId: sr.id, kind: "schedule", summary: `Added to the schedule: ${r.track}, ${day(r.at)}` });
-              msg = `Added ${r.track}.`;
+              const r = await addSchedule(db, sr.id, { date: f.get("date"), time: f.get("time"), track: f.get("track"), layout: f.get("layout"), length: f.get("length"), notes: f.get("notes"), season: into && into.id }, who);
+              await logChange(db, { by: who, seriesId: sr.id, kind: "schedule", summary: `Added to the schedule: ${r.track}, ${day(r.at)}${into ? ` (${into.name})` : ""}` });
+              msg = `Added ${r.track}${into ? ` to ${into.name}` : ""}.`;
             }
             // Saved: send the browser to a fresh copy of the page, so reloading it can't send the form again.
             // Gen 4, Dec 6, 2026: the page reloads itself after "Upload results", and each reload added the

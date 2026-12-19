@@ -386,8 +386,9 @@ test("the Schedule tab lists the season in order, first race to last, with past 
   await s.signIn();
   await s.addRace({ sub: 900, date: new Date(Date.now() - 200 * 864e5).toISOString(), season: 400, seasonName: "Test Cup Season 0", track: "Old Oval" });
   await s.addRace({ sub: 1000, date: new Date(Date.now() - 14 * 864e5).toISOString(), track: "First Oval" });
-  await s.post("/test-cup/schedule", { bulk: [`${day(-200)}, 8:00 PM, Old Oval`, `${day(-14)}, 8:00 PM, First Oval`, `${day(-7)}, 8:00 PM, Missed Oval`, `${day(7)}, 8:00 PM, Next Oval`,
-    `${day(14)}, 8:00 PM, Last Oval`, `${day(90)}, 8:00 PM, New Season Oval`].join("\n") });
+  // lines from before schedule lines had a season of their own (Dec 2026): put in without one, and placed by date when read
+  for (const [n, track] of [[-200, "Old Oval"], [-14, "First Oval"], [-7, "Missed Oval"], [7, "Next Oval"], [14, "Last Oval"], [90, "New Season Oval"]])
+    s.DB.raw.prepare("INSERT INTO schedule (series_id, starts_at, track, created_at, created_by) VALUES (4242, ?, ?, ?, 'test')").run(new Date(Date.parse(day(n) + "T00:00:00Z") + 25 * 3600e3).toISOString(), track, new Date().toISOString());
   const html = (await s.page("/test-cup/schedule")).html, page = text(html);
   assert.doesNotMatch(page, /Upcoming|Completed/);
   // this season: one table, in date order, numbered, the next race marked, a missed one asking for results
@@ -398,7 +399,8 @@ test("the Schedule tab lists the season in order, first race to last, with past 
   assert.match(page, /Next Oval Next race/);
   assert.equal((page.match(/Next race/g) || []).length, 1);
   // races more than five weeks after the season's last one are the next season's
-  assert.match(page, /Next season 1 race Race When/);
+  // (with no upcoming season added they show as "Not in a season yet"; the Rules tab's Add season takes them)
+  assert.match(page, /Not in a season yet 1 race These are too far after Test Cup Season 1 to be part of it\..* Race When .* New Season Oval/);
   assert.ok(at("Last Oval") < at("New Season Oval"));
   // the season that's over isn't on this page: it's its own choice in the season box (Dec 2026; it used to be folded away underneath)
   assert.doesNotMatch(page, /Old Oval|Earlier seasons/);

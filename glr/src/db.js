@@ -157,7 +157,7 @@ const ADDED = [
   ["series", "teams", "INTEGER NOT NULL DEFAULT 0"], ["series", "hook_teams", "TEXT NOT NULL DEFAULT ''"],   // team points (the Warrior series only): an admin turns it on, on Edit series
   ["results", "orig_cust_id", "INTEGER"],
   ["overlay_keys", "kind", "TEXT NOT NULL DEFAULT 'overlay'"],
-  ["schedule", "layout", "TEXT NOT NULL DEFAULT ''"], ["schedule", "length", "TEXT NOT NULL DEFAULT ''"],
+  ["schedule", "layout", "TEXT NOT NULL DEFAULT ''"], ["schedule", "season", "INTEGER"], ["schedule", "length", "TEXT NOT NULL DEFAULT ''"],
   ["events", "official_at", "TEXT"], ["events", "official_by", "TEXT"], ["events", "discord", "TEXT NOT NULL DEFAULT '{}'"],
   ["results", "car_class", "TEXT NOT NULL DEFAULT ''"], ["results", "class_pos", "INTEGER"],
   ["results", "class_interval_ms", "INTEGER"], ["results", "class_laps_down", "INTEGER"],
@@ -239,6 +239,11 @@ export async function importEvent(db, ev, by = "") {
   const adopt = ph && !(await db.prepare(`SELECT 1 AS x FROM seasons WHERE id = ?`).bind(ev.season.id).first())
     && !(await db.prepare(`SELECT 1 AS x FROM events WHERE series_id = ? AND start_time > ? LIMIT 1`).bind(ev.league.id, when).first());
   if (adopt) {
+    // Schedule lines follow (Dec 2026, when lines got a season of their own): the upcoming season's lines become this
+    // season's, and so do lines still to be run from this race on that sit in an older season (a schedule pasted while
+    // the season box showed the season that was ending), as they did when the Schedule tab sorted lines by date alone.
+    st.push(db.prepare(`UPDATE schedule SET season = ?1 WHERE series_id = ?2 AND (season = ?3 OR (season IS NOT NULL AND subsession_id IS NULL AND starts_at >= ?4))`)
+      .bind(ev.season.id, ev.league.id, ph, new Date(Date.parse(when) - 36 * 3600e3).toISOString()));
     st.push(db.prepare(`UPDATE season_rules SET season_id = ?1 WHERE season_id = ?2 AND NOT EXISTS (SELECT 1 FROM season_rules WHERE season_id = ?1)`).bind(ev.season.id, ph));
     st.push(db.prepare(`UPDATE teams SET season_id = ?1 WHERE season_id = ?2`).bind(ev.season.id, ph));
     st.push(db.prepare(`UPDATE events SET season_id = ?1 WHERE season_id = ?2`).bind(ev.season.id, ph));   // a race put in it by hand (Add to a season)
@@ -427,6 +432,7 @@ export async function removeUpcomingSeason(db, seriesId) {
   await db.batch([
     db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(had.id),
     db.prepare(`DELETE FROM teams WHERE season_id = ?`).bind(had.id),
+    db.prepare(`UPDATE schedule SET season = NULL WHERE season = ?`).bind(had.id),   // its schedule lines stay, back to being sorted by date
     db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(had.id),
   ]);
   return had.name;
@@ -559,7 +565,8 @@ export async function retireSeries(db, id) {
   const tables = (await db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'series'`).all()).results.map(t => t.name);
   const st = [
     db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(up), db.prepare(`DELETE FROM teams WHERE season_id = ?`).bind(up),
-    db.prepare(`UPDATE events SET season_id = NULL WHERE season_id = ?`).bind(up), db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(up),
+    db.prepare(`UPDATE events SET season_id = NULL WHERE season_id = ?`).bind(up), db.prepare(`UPDATE schedule SET season = NULL WHERE season = ?`).bind(up),
+    db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(up),
     db.prepare(`UPDATE signup_rounds SET closed_at = ? WHERE series_id = ? AND closed_at IS NULL`).bind(now, id),
   ];
   for (const t of tables) {
@@ -1112,12 +1119,53 @@ async function linkSchedule(db, seriesId) {
   }
 }
 
+/*
+ * Which season each schedule line belongs to (Dec 2026). Until then a line had no season: the Schedule tab worked it out
+ * from dates each time it was shown (a race with results was its season's; races to come joined the season being
+ * raced, unless they started more than SEASON_GAP days after its last race). Now a line keeps its season: the season
+ * box showed when it was added, or one picked on its Edit line; a race with results is always in its results' season.
+ *
+ * scheduleSeasons is that old date rule, used once for each line that has no season yet (lines from before this, and
+ * lines added to a series with one season). rows: the series' lines in date order, with season_id where known.
+ * seasons: seasonsOf(). Returns Map(line id -> season id) for the lines it can place; a line it can't (races far
+ * ahead with no upcoming season added) stays without one and is asked about again next time.
+ */
+export const SEASON_GAP = 35 * 864e5;
+export function scheduleSeasons(rows, seasons, now = Date.now()) {
+  const cut = now - 4 * 3600e3, coming = r => !r.subsession_id && Date.parse(r.starts_at) >= cut, blocks = [];
+  for (const r of rows) {
+    const cur = blocks[blocks.length - 1], prev = cur && cur.rows[cur.rows.length - 1];
+    const fresh = !cur || (r.season_id ? cur.season && cur.season !== r.season_id
+      : coming(r) && cur.season && Date.parse(r.starts_at) - Date.parse(prev.starts_at) > SEASON_GAP);
+    if (fresh) blocks.push({ season: r.season_id || 0, rows: [r] });
+    else { cur.rows.push(r); if (r.season_id && !cur.season) cur.season = r.season_id; }
+  }
+  const up = seasons.find(se => se.upcoming), known = blocks.some(b => b.season), out = new Map();
+  for (const b of blocks) {
+    // a group of races with no season: after a season's races it's the next season's (the upcoming one, once added);
+    // in a series that has only one season, it's that one
+    const to = b.season || (known ? (up ? up.id : 0) : seasons.length === 1 ? seasons[0].id : 0);
+    if (to) for (const r of b.rows) if (!r.season_id) out.set(r.id, to);
+  }
+  return out;
+}
+
 export async function listSchedule(db, seriesId) {
   await ensureSchema(db);
   await linkSchedule(db, seriesId);
-  return (await db.prepare(`SELECT s.*, e.season_id, se.name AS season_name, e.track AS result_track, e.status, e.laps AS result_laps FROM schedule s
-      LEFT JOIN events e ON e.subsession_id = s.subsession_id LEFT JOIN seasons se ON se.id = e.season_id
+  // season_id: the results' season for a race that's been run, else the line's own
+  const rows = (await db.prepare(`SELECT s.*, COALESCE(e.season_id, s.season) AS season_id, se.name AS season_name, e.track AS result_track, e.status, e.laps AS result_laps FROM schedule s
+      LEFT JOIN events e ON e.subsession_id = s.subsession_id LEFT JOIN seasons se ON se.id = COALESCE(e.season_id, s.season)
       WHERE s.series_id = ? ORDER BY s.starts_at`).bind(seriesId).all()).results.map(splitLayout);
+  for (const r of rows) if (r.season_id && r.season_name == null) r.season_id = null;         // a season that's gone
+  if (rows.some(r => !r.season_id)) {
+    const seasons = await seasonsOf(db, seriesId), fill = scheduleSeasons(rows, seasons);
+    if (fill.size) {
+      await db.batch([...fill].map(([id, to]) => db.prepare(`UPDATE schedule SET season = ? WHERE id = ?`).bind(to, id)));
+      for (const r of rows) if (fill.has(r.id)) { r.season_id = r.season = fill.get(r.id); r.season_name = (seasons.find(se => se.id === r.season_id) || {}).name || ""; }
+    }
+  }
+  return rows;
 }
 
 // upcoming races in every series (the league calendar), and each series' next race
@@ -1142,26 +1190,29 @@ function scheduleFields({ track, layout, length, notes }) {
   return { tr, lay, len: String(length || "").trim().slice(0, 40), notes: String(notes || "").trim().slice(0, 120) };
 }
 
-export async function addSchedule(db, seriesId, { date, time, track, layout, length, notes }, by) {
+// season: the season the line goes in (the one the season box shows). Left out: the line is placed by its date the
+// next time the schedule is read (scheduleSeasons).
+export async function addSchedule(db, seriesId, { date, time, track, layout, length, notes, season = null }, by) {
   await ensureSchema(db);
   const f = scheduleFields({ track, layout, length, notes });
   const at = easternToUtc(date, time);
-  await db.prepare(`INSERT INTO schedule (series_id, starts_at, track, layout, length, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(seriesId, at, f.tr, f.lay, f.len, f.notes, new Date().toISOString(), by).run();
+  await db.prepare(`INSERT INTO schedule (series_id, starts_at, track, layout, length, notes, created_at, created_by, season) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(seriesId, at, f.tr, f.lay, f.len, f.notes, new Date().toISOString(), by, season || null).run();
   return { at, track: f.tr };
 }
 
-export async function editSchedule(db, seriesId, id, { date, time, track, layout, length, notes }) {
+export async function editSchedule(db, seriesId, id, { date, time, track, layout, length, notes, season = null }) {
   await ensureSchema(db);
   const f = scheduleFields({ track, layout, length, notes });
   const at = easternToUtc(date, time);
   const r = await db.prepare(`UPDATE schedule SET starts_at = ?, track = ?, layout = ?, length = ?, notes = ? WHERE id = ? AND series_id = ?`)
     .bind(at, f.tr, f.lay, f.len, f.notes, id, seriesId).run();
+  if (season) await db.prepare(`UPDATE schedule SET season = ? WHERE id = ? AND series_id = ?`).bind(season, id, seriesId).run();
   return { at, track: f.tr };
 }
 
 // a pasted season: one race per line, "date, time, track, notes" (time and notes optional)
-export async function addScheduleLines(db, seriesId, text, by) {
+export async function addScheduleLines(db, seriesId, text, by, season = null) {
   const lines = String(text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   if (!lines.length) throw new Error("Paste at least one line.");
   if (lines.length > 60) throw new Error("That's more than 60 races. Paste a season at a time.");
@@ -1175,7 +1226,7 @@ export async function addScheduleLines(db, seriesId, text, by) {
     catch (e) { throw new Error(`Line ${i + 1}: ${e.message}`); }
   });
   rows.forEach((r, i) => { try { easternToUtc(r.date, r.time); } catch (e) { throw new Error(`Line ${i + 1}: ${e.message}`); } });
-  for (const r of rows) await addSchedule(db, seriesId, r, by);
+  for (const r of rows) await addSchedule(db, seriesId, { ...r, season }, by);
   return rows.length;
 }
 
