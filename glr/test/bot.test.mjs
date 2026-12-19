@@ -132,7 +132,7 @@ test("Settings: the driver roles are saved, staff roles are refused, and Test th
   assert.match(plain((await save({ verified_role: "abc" })).html), /The Verified role should be a Discord role ID \(numbers only\), or empty\. Nothing was saved\./);
   assert.match(plain((await save({ verified_role: ADMIN_ROLE })).html), /The Verified role can't be the Admin role\. Nothing was saved\./);
   assert.match(plain((await save({ unverified_role: R.race })).html), /The Unverified role can't be the Race Control role\./);
-  assert.match(plain((await save({ verified_role: R.verified, pitcrew_role: R.verified })).html), /have to be three different roles/);
+  assert.match(plain((await save({ verified_role: R.verified, pitcrew_role: R.verified })).html), /Verified, Unverified, Pit Crew and GLR Warrior have to be different roles/);
   assert.equal(s.DB.raw.prepare("select count(*) n from site_settings where key in ('verified_role','unverified_role','pitcrew_role') and value <> ''").get().n, 0);
   // saved: the boxes keep them, History says so, and the site's look is untouched
   const r = await save({ verified_role: R.verified, unverified_role: R.unverified, pitcrew_role: R.pit });

@@ -3,8 +3,8 @@
 Written Dec 18, 2026, and approved by Eddie that day.
 
 **Where it stands:** step 1 (the bot, its settings, each series' Discord role) is live. Step 2 (registering on the first sign-in)
-is live, with registration switched off until Eddie opens it on Settings. Step 3 (series signups) is built. Step 4 is
-not started.
+is live, with registration switched off until Eddie opens it on Settings. Step 3 (series signups) is live. Step 4 (the
+catch-up lists) is built.
 
 ## The idea
 

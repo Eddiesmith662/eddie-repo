@@ -58,8 +58,9 @@ async function schema(db) {
 // the roles that matter here: the admin role, the Series Director role, the Race Control role, the producer role, and
 // Pit Crew (Dec 2026: a series that needs a Pit Crew membership checks it when a driver signs up)
 async function relevant(env, roles) {
-  const rc = await getSetting(env.DB, "steward_role"), pr = await getSetting(env.DB, "producer_role"), so = await getSetting(env.DB, "official_role"), pc = await getSetting(env.DB, "pitcrew_role");
-  return roles.filter(r => r === env.DISCORD_ROLE_ID || (rc && r === rc) || (pr && r === pr) || (so && r === so) || (pc && r === pc));
+  const rc = await getSetting(env.DB, "steward_role"), pr = await getSetting(env.DB, "producer_role"), so = await getSetting(env.DB, "official_role"), pc = await getSetting(env.DB, "pitcrew_role"),
+    gw = await getSetting(env.DB, "warrior_role");      // GLR Warrior: only read, to show Admins who still needs it given by hand
+  return roles.filter(r => r === env.DISCORD_ROLE_ID || (rc && r === rc) || (pr && r === pr) || (so && r === so) || (pc && r === pc) || (gw && r === gw));
 }
 
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");

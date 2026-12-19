@@ -46,7 +46,7 @@ import { latestRelease } from "./release.js";
 import { systemPrompt, cleanTurns, askClaude, HELP_PER_DAY } from "./help.js";
 import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } from "./schedule-picture.js";
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
-  changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds } from "./signups.js";
+  changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds, notBack, clearRole } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
 import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
@@ -651,15 +651,33 @@ function registerPage(user, { open = false, reg = null, v = {}, msg = "", signup
     <p><button class="btn">${reg ? "Save changes" : "Register"}</button>${first && !reg ? ` <a class="tag" style="margin-left:12px" href="${esc(back || BASE + "/")}">Ask me later</a>` : ""}</p>${verifiedSet || reg ? "" : `<p class="tag">The Verified role isn't set on the site yet, so registering won't give a role until it is.</p>`}</form>`;
   return page("Register", body, { user });
 }
-function registrationsPage(user, list, msg = "") {
+// whether a registered person has the GLR Warrior role in Discord, as the site last saw it: "has", "none", "unknown"
+// (they haven't used the site lately) or "" (the role isn't set on Settings)
+const warriorState = (r, roles, warrior) => !warrior ? "" : !roles.has(r.discord_id) ? "unknown" : roles.get(r.discord_id).includes(warrior) ? "has" : "none";
+function registrationsPage(user, list, msg = "", { unregistered = [], roles = new Map(), warrior = "" } = {}) {
   const yes = list.filter(r => r.military).length, waiting = list.filter(r => !r.roles_at).length;
+  const todo = list.filter(r => r.military && warriorState(r, roles, warrior) === "none"), unsure = list.filter(r => r.military && warriorState(r, roles, warrior) === "unknown");
   let body = `<h1>Registrations</h1><p class="sub">Everyone who has registered on GLR HUB, drivers and people who don't race. Only Admins see this page; the military or first responder answer is private.</p>`;
   if (msg) body += `<div class="msg ${/^(Given|The Verified role)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
   body += `<p class="tag" style="white-space:normal">${list.length} registered · ${yes} said yes to military or first responder (the GLR Warrior role is given by hand in Discord) · ${waiting} still waiting for the Verified role.</p>`;
+  // the GLR Warrior role is given by hand: who said yes and doesn't have it yet
+  body += `<h2 id="warrior">GLR Warrior role to give by hand${warrior ? ` (${todo.length})` : ""}</h2>`;
+  if (!warrior) body += `<p class="hint">Save the GLR Warrior role on <a href="${BASE}/settings#roles">Settings</a> and this lists everyone who said yes to military or first responder and doesn't have the role yet. Until then, the Yes answers are in the table below.</p>`;
+  else body += (todo.length ? `<p class="tag" style="white-space:normal">They said yes to military or first responder and don't have the GLR Warrior role in Discord. Check each one, then give the role in Discord yourself. The site never gives it.</p>
+    <div class="wrap"><table><tr><th>Name</th><th>Discord</th><th>Branch</th><th>Registered</th></tr>${todo.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.discord_name || "")}<br><span class="tag">${esc(r.discord_id)}</span></td><td>${esc(r.branch || "")}</td><td>${day(r.created_at)}</td></tr>`).join("")}</table></div>`
+    : `<p class="hint">Nobody is waiting: everyone who said yes and has used the site lately has the role.</p>`)
+    + (unsure.length ? `<p class="tag" style="white-space:normal"><b>Not known for ${unsure.length}:</b> ${unsure.map(r => esc(r.name)).join(", ")}. The site only sees a person's Discord roles while they're signed in, and they haven't been lately. Check them in Discord.</p>` : "");
+  // signed in to the site, never registered
+  body += `<h2 id="unregistered">Signed in, not registered (${unregistered.length})</h2>`
+    + (unregistered.length ? `<p class="tag" style="white-space:normal">They've signed in to GLR HUB but haven't registered, so the site hasn't given them Verified. Register is in their menu. People who have never signed in to GLR HUB aren't here: the site can't see them. In Discord, the Unverified role's member list shows those.</p>
+    <div class="wrap"><table><tr><th>Discord</th><th>Driver</th><th>Last signed in</th></tr>${unregistered.map(a => `<tr><td>${esc(a.name || "")}<br><span class="tag">${esc(a.discord_id)}</span></td>
+      <td>${a.cust_id ? driverLink(a.cust_id, a.driver || a.cust_id) : a.cust_id === 0 ? `<span class="tag">Doesn't race</span>` : `<span class="tag">Hasn't said</span>`}</td><td>${day(a.last_seen)}</td></tr>`).join("")}</table></div>`
+    : `<p class="hint">Everyone who has signed in has registered.</p>`);
+  body += `<h2 id="all">Registered (${list.length})</h2>`;
   body += list.length ? `<div class="wrap"><table><tr><th>Registered</th><th>Discord</th><th>Name</th><th>Driver</th><th>Military or first responder</th><th>Verified role in Discord</th></tr>` + list.map(r => `<tr>
       <td>${day(r.created_at)}</td><td>${esc(r.discord_name || "")}<br><span class="tag">${esc(r.discord_id)}</span></td><td>${esc(r.name)}</td>
       <td>${r.cust_id ? `${driverLink(r.cust_id, r.driver_name || r.cust_id)}<br><span class="tag">iRacing ID ${r.cust_id}</span>` : `<span class="tag">Doesn't race</span>`}</td>
-      <td>${r.military ? `<b>Yes</b>${r.branch ? ` · ${esc(r.branch)}` : ""}` : "No"}</td>
+      <td style="white-space:normal">${r.military ? `<b>Yes</b>${r.branch ? ` · ${esc(r.branch)}` : ""}${({ has: ` <span class="st good">has GLR Warrior</span>`, none: ` <span class="st bad">no GLR Warrior role</span>`, unknown: ` <span class="tag">role not known</span>` })[warriorState(r, roles, warrior)] || ""}` : "No"}</td>
       <td style="white-space:normal">${regRole(r)}${r.roles_at ? "" : `<form method="post" style="display:inline"><input type="hidden" name="action" value="roles"><input type="hidden" name="id" value="${esc(r.discord_id)}"> <button class="link">Try again</button></form>`}</td></tr>`).join("") + `</table></div>`
     : `<p class="hint">Nobody has registered yet.</p>`;
   return page("Registrations", body, { user });
@@ -1486,7 +1504,7 @@ function historyPage(rows, user, only = null, choices = []) {
 // as driver roles and to warn when the bot's role sits above one of them.
 async function staffRoles(db, env) {
   return [["Admin", env.DISCORD_ROLE_ID], ["Race Control", await getSetting(db, "steward_role")], ["Producer", await getSetting(db, "producer_role")],
-    ["Series Director", await getSetting(db, "official_role")], ["Pit Crew", await getSetting(db, "pitcrew_role")]].filter(x => x[1]).map(([label, id]) => ({ label, id: String(id) }));
+    ["Series Director", await getSetting(db, "official_role")], ["Pit Crew", await getSetting(db, "pitcrew_role")], ["GLR Warrior", await getSetting(db, "warrior_role")]].filter(x => x[1]).map(([label, id]) => ({ label, id: String(id) }));
 }
 // what the site wants the bot to give (Verified, Unverified, each series' driver role) and what it must not reach
 async function botPlan(db, env) {
@@ -1523,6 +1541,7 @@ function driverRolesHtml(roles) {
   ${box("verified_role", "Verified role (role ID)", "Given when a driver finishes registering.")}
   ${box("unverified_role", "Unverified role (role ID)", "Taken off when a driver finishes registering. Leave empty if there isn't one.")}
   ${box("pitcrew_role", "Pit Crew role (role ID)", "Checked when a driver signs up for a series that needs Pit Crew membership. The site only looks at this role; it never gives it.")}
+  ${box("warrior_role", "GLR Warrior role (role ID)", "The site never gives this role: someone checks the driver and gives it by hand. It's here so the Registrations page can show who said yes to military or first responder and doesn't have it yet, and so Test the bot can warn if the bot could reach it.")}
   <p><button class="btn">Save driver roles</button></p></form>
   <h2 id="registration">Driver registration</h2>
   ${roles.regMsg ? `<div class="msg ${/^Saved/.test(roles.regMsg) ? "ok" : "bad"}">${esc(roles.regMsg)}</div>` : ""}
@@ -1907,7 +1926,7 @@ function signupPage(user, cards, { msgs = [], same = "", pit = "", mustRegister 
 }
 
 // a series' signups, for its directors and admins: open them, approve, change, release, add
-function signupsAdminPage(sr, user, { round, list = [], held = null, flags = null, msg = "", upcoming = null } = {}) {
+function signupsAdminPage(sr, user, { round, list = [], held = null, flags = null, msg = "", upcoming = null, away = [] } = {}) {
   const S = `${BASE}/${esc(sr.slug)}`, state = roundState(round), hid = (a, id) => `<input type="hidden" name="action" value="${a}">${id ? `<input type="hidden" name="id" value="${id}">` : ""}`;
   let body = seriesTabs(sr, "director", [], null, user) + SIGNUP_CSS + `<p class="crumb"><a href="${S}/director">Director</a> › Signups and car numbers</p>`;
   if (msg) body += `<div class="msg ${/^(Saved|Opened|Closed|Reopened|Approved|Declined|Released|Changed|Added|Given|Taken)/.test(msg) ? "ok" : "bad"}" id="top">${esc(msg)}</div>`;
@@ -1955,6 +1974,15 @@ function signupsAdminPage(sr, user, { round, list = [], held = null, flags = nul
     <label>Racing<br><select name="commitment">${Object.keys(COMMIT).map(k => `<option value="${k}">${COMMIT[k]}</option>`).join("")}</select></label>${sq ? `<label>${esc(sq.question)}<br><select name="answer"><option value="">Not said</option>${sq.options.map(o => `<option>${esc(o)}</option>`).join("")}</select></label>` : ""}</div>
     <label for="an">Name</label><input type="text" id="an" name="name" maxlength="80">
     <p class="tag">Approved straight away, and they get the series' Discord role. Leave the name empty for a driver the site already knows. If they're already signed up, this changes their number.</p><p><button class="btn">Sign up</button></p></form>`;
+  // last season's drivers who haven't signed up again: they keep the series' Discord role until the director clears it
+  if (away.length) {
+    const can = away.filter(x => x.discord_id && !(x.cleared_at && x.ok));
+    body += `<h2 id="away">Raced last season, not signed up (${away.length})</h2><p class="tag" style="white-space:normal">Drivers keep the ${esc(sr.short_name)} role in Discord between seasons. Once the new season is under way, this is where you take it off the ones who didn't come back. Nothing here happens by itself, and a driver who signs up later gets the role again when you approve them.${sr.driver_role ? "" : " <b>No Discord role is set for this series, so there's nothing to take off.</b>"}</p>
+      <div class="wrap"><table><tr><th>Driver</th><th class="n">Races last season</th><th>${esc(sr.short_name)} role in Discord</th></tr>${away.map(x => `<tr><td>${driverLink(x.cust_id, x.name)}</td><td class="n">${x.races}</td>
+        <td style="white-space:normal">${!sr.driver_role ? "" : x.cleared_at && x.ok ? `<span class="st">Taken off</span> ${day(x.cleared_at)}` : !x.discord_id ? `<span class="tag">Never signed in to GLR HUB: take it off in Discord</span>`
+          : `${x.cleared_at ? `<span class="st bad">Not taken off</span> ${esc(x.error)} ` : ""}<form method="post" action="#away" style="display:inline">${hid("clear")}<input type="hidden" name="cust" value="${x.cust_id}"><button class="link">Take the role off</button></form>`}</td></tr>`).join("")}</table></div>
+      ${sr.driver_role && can.length > 1 ? `<form method="post" action="#away" onsubmit="return confirm('Take the ${esc(sr.short_name).replace(/'/g, "\\'")} role off all ${can.length} drivers in Discord?')">${hid("clear_all")}<p><button class="btn ghost">Take the role off all ${can.length}</button></p></form>` : ""}`;
+  }
   const gone = list.filter(x => x.status === "declined" || x.status === "released" || x.status === "withdrawn").sort((a, b) => b.id - a.id).slice(0, 30);
   if (gone.length) body += `<h2>No longer signed up</h2><div class="wrap"><table><tr><th class="n">#</th><th>Driver</th><th>What happened</th></tr>${gone.map(x => `<tr><td class="n">${esc(x.number)}</td><td>${esc(x.name)}</td>
     <td style="white-space:normal">${x.status === "declined" ? `Declined by ${esc(whoName(x.decided_by))}: ${esc(x.note)}` : x.status === "released" ? `Released by ${esc(whoName(x.decided_by))}` : "Withdrawn by the driver"} · ${day(x.decided_at)}</td></tr>`).join("")}</table></div>`;
@@ -2075,6 +2103,17 @@ async function signupRoutes(request, env, db, url, path, user) {
           const s = await release(db, sr.id, id, by); await log(`Number released: #${s.number}, ${s.name} (${round.name})`);
           await wantRole(db, id, "take");
           msg = `Released #${s.number}. ${s.name} is off the entry list.` + await roleReport(db, by, sr, s, await applySeriesRole(env, db, id, { manual: true }));
+        } else if (a === "clear" || a === "clear_all") {
+          // last season's drivers who didn't sign up again: take the series' role off, one or all of them
+          const who = a === "clear" ? [Number(f.get("cust")) || 0] : (await notBack(db, round)).filter(x => x.discord_id && !(x.cleared_at && x.ok)).map(x => x.cust_id);
+          const done = [], failed = [];
+          for (const c of who) {
+            const r = await clearRole(env, db, sr, round, c, by);
+            await log(r.ok ? `Discord role taken off ${r.name} (${sr.short_name}): didn't sign up for ${round.name}` : `Couldn't take off ${r.name}'s Discord role (${sr.short_name}): ${r.error}`);
+            (r.ok ? done : failed).push(r);
+          }
+          msg = a === "clear" ? (done.length ? `Taken off: ${done[0].name} no longer has the ${sr.short_name} role in Discord.` : `The role wasn't taken off ${failed[0].name}: ${failed[0].error}`)
+            : `Taken off ${done.length} driver${done.length === 1 ? "" : "s"}.${failed.length ? ` ${failed.length} couldn't be done: ${failed[0].error}` : ""}`;
         } else if (a === "role") {
           const s = (await listSignups(db, round.id)).find(x => x.id === id);
           if (!s || !s.role_want) throw new Error("There's no Discord role waiting for that signup.");
@@ -2102,7 +2141,7 @@ async function signupRoutes(request, env, db, url, path, user) {
     let held = null;
     if (round && (state === "soon" || state === "keep")) { const have = new Set(activeOf(list).map(x => x.number));
       held = [...(await holds(db, round)).byNumber].filter(([n]) => !have.has(n)).map(([number, x]) => ({ number, name: x.name })).sort((a, b) => Number(a.number) - Number(b.number)); }
-    return signupsAdminPage(sr, user, { round, list, held, flags: await raceFlags(db, round), msg, upcoming: await upcomingSeason(db, sr.id) });
+    return signupsAdminPage(sr, user, { round, list, held, flags: await raceFlags(db, round), msg, upcoming: await upcomingSeason(db, sr.id), away: round ? await notBack(db, round) : [] });
   }
   return null;
 }
@@ -2560,7 +2599,8 @@ const site = {
             msg = r.ok ? `Given: ${reg.name} has the Verified role.` : `Not yet for ${reg.name}: ${r.error}`;
           }
         }
-        return registrationsPage(user, await listRegistrations(db), msg);
+        const regs = await listRegistrations(db), have = new Set(regs.map(r => r.discord_id));
+        return registrationsPage(user, regs, msg, { unregistered: (await listAccounts(db)).filter(a => !have.has(a.discord_id)), roles: await accountRoles(db), warrior: await getSetting(db, "warrior_role") || "" });
       }
       if (path === `${BASE}/me/driver`) {
         // which driver are you? Asked once after signing in; open any time from My races or Protests ("Not you?")
@@ -2757,13 +2797,13 @@ const site = {
           const act = String(f.get("action") || ""), by = `discord:${user.id}:${user.name}`;
           if (act === "roles") {
             // which Discord roles are the drivers' roles: saved here, tested with Test the bot
-            const KEYS = [["verified_role", "Verified"], ["unverified_role", "Unverified"], ["pitcrew_role", "Pit Crew"]];
-            const v = Object.fromEntries(KEYS.map(([k]) => [k, String(f.get(k) || "").trim()])), staff = (await staffRoles(db, env)).filter(x => x.label !== "Pit Crew");
+            const KEYS = [["verified_role", "Verified"], ["unverified_role", "Unverified"], ["pitcrew_role", "Pit Crew"], ["warrior_role", "GLR Warrior"]];
+            const v = Object.fromEntries(KEYS.map(([k]) => [k, f.has(k) ? String(f.get(k) || "").trim() : ""])), staff = (await staffRoles(db, env)).filter(x => x.label !== "Pit Crew" && x.label !== "GLR Warrior");
             const wrong = KEYS.find(([k]) => v[k] && !isRoleId(v[k])), clash = KEYS.map(([k, label]) => ({ label, hit: staff.find(x => x.id === v[k]) })).find(x => x.hit);
             const set = KEYS.map(([k]) => v[k]).filter(Boolean), taken = (await listSeries(db)).find(s => s.driver_role && set.includes(s.driver_role));
             if (wrong) rmsg = `The ${wrong[1]} role should be a Discord role ID (numbers only), or empty. Nothing was saved.`;
             else if (clash) rmsg = `The ${clash.label} role can't be the ${clash.hit.label} role. Nothing was saved.`;
-            else if (new Set(set).size !== set.length) rmsg = "Verified, Unverified and Pit Crew have to be three different roles. Nothing was saved.";
+            else if (new Set(set).size !== set.length) rmsg = "Verified, Unverified, Pit Crew and GLR Warrior have to be different roles. Nothing was saved.";
             else if (taken) rmsg = `That role is already ${taken.short_name}'s drivers' role. Nothing was saved.`;
             else {
               for (const [k, label] of KEYS) if (v[k] !== (await getSetting(db, k) || "")) {
@@ -2812,7 +2852,7 @@ const site = {
         const cur = await siteTheme(db, new URL(url.origin + BASE));
         return settingsPage(cur.theme, cur.short, user, msg, await getSetting(db, "steward_role"), await getSetting(db, "producer_role"), await getSetting(db, "official_role"),
           { on: await getSetting(db, "help_off") !== "1", key: !!env.ANTHROPIC_API_KEY },
-          { verified_role: await getSetting(db, "verified_role"), unverified_role: await getSetting(db, "unverified_role"), pitcrew_role: await getSetting(db, "pitcrew_role"), bot: botConfigured(env), msg: rmsg, report,
+          { verified_role: await getSetting(db, "verified_role"), unverified_role: await getSetting(db, "unverified_role"), pitcrew_role: await getSetting(db, "pitcrew_role"), warrior_role: await getSetting(db, "warrior_role"), bot: botConfigured(env), msg: rmsg, report,
             open: await getSetting(db, "registration_open") === "1", regMsg, count: await countRegistrations(db) });
       }
       if (path === `${BASE}/history`) {

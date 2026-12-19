@@ -98,6 +98,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS registrations (discord_id TEXT PRIMARY KEY, cust_id INTEGER NOT NULL, name TEXT NOT NULL,
      military INTEGER NOT NULL DEFAULT 0, branch TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT,
      roles_at TEXT, roles_error TEXT NOT NULL DEFAULT '', roles_retry INTEGER NOT NULL DEFAULT 0, roles_tries INTEGER NOT NULL DEFAULT 0)`,
+  // step 4 of driver onboarding (Dec 2026): a Series Director took the series' Discord role off one of last season's
+  // drivers who didn't sign up again (signups.js, clearRole)
+  `CREATE TABLE IF NOT EXISTS role_clears (round_id INTEGER NOT NULL, cust_id INTEGER NOT NULL, series_id INTEGER NOT NULL, at TEXT NOT NULL, by TEXT,
+     ok INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', PRIMARY KEY (round_id, cust_id))`,
   `CREATE TABLE IF NOT EXISTS picture_reads (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, discord_id TEXT NOT NULL, series_id INTEGER, races INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS picture_reads_who ON picture_reads (discord_id, at)`,
   `CREATE TABLE IF NOT EXISTS announcer_shows (discord_id TEXT PRIMARY KEY, show TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,

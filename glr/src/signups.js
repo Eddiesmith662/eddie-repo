@@ -304,3 +304,31 @@ export async function closeFinishedRounds(db, now = Date.now()) {
   }
   return closed;
 }
+
+/* ---------- catching up (step 4 of driver onboarding) ---------- */
+/*
+ * Last season's drivers who haven't signed up again: everyone who raced in the season before this round and has no
+ * signup that counts in it. Drivers keep the series' Discord role between seasons (Eddie, Dec 18, 2026), so this is
+ * the Series Director's list for clearing it by hand once the new season is under way. Each row: { cust_id, name,
+ * races, discord_id (null: the site doesn't know their Discord account), cleared_at, ok, error }.
+ */
+export async function notBack(db, round) {
+  await ensureSchema(db);
+  if (!round || !round.from_season) return [];
+  return (await db.prepare(`SELECT r.cust_id, MAX(r.name) AS name, COUNT(*) AS races, (SELECT l.discord_id FROM driver_links l WHERE l.cust_id = r.cust_id) AS discord_id,
+        c.at AS cleared_at, c.ok, c.error
+      FROM results r JOIN events e ON e.subsession_id = r.subsession_id LEFT JOIN role_clears c ON c.round_id = ?2 AND c.cust_id = r.cust_id
+      WHERE e.season_id = ?1 AND r.session = 'race' AND r.cust_id NOT IN (SELECT cust_id FROM signups WHERE round_id = ?2 AND ${ACTIVE})
+      GROUP BY r.cust_id ORDER BY name COLLATE NOCASE`).bind(round.from_season, round.id).all()).results;
+}
+// take the series' role off one of them. Only the series' own drivers' role, and only for a driver on that list.
+export async function clearRole(env, db, sr, round, cust, by) {
+  const d = (await notBack(db, round)).find(x => x.cust_id === Number(cust));
+  if (!d) throw new Error("That driver isn't on the list: they've signed up, or didn't race last season.");
+  if (!sr.driver_role) throw new Error(`${sr.short_name} has no drivers' Discord role set.`);
+  if (!d.discord_id) throw new Error(`${d.name} has never signed in to GLR HUB, so the site doesn't know their Discord account. Take the role off in Discord.`);
+  const out = await takeRole(env, [sr.driver_role], d.discord_id, sr.driver_role, `Didn't sign up again for ${sr.short_name} on GLR HUB`);
+  await db.prepare(`INSERT INTO role_clears (round_id, cust_id, series_id, at, by, ok, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      ON CONFLICT(round_id, cust_id) DO UPDATE SET at = ?4, by = ?5, ok = ?6, error = ?7`).bind(round.id, d.cust_id, sr.id, nowIso(), by, out.ok ? 1 : 0, out.ok ? "" : out.error).run();
+  return { ...out, name: d.name };
+}
