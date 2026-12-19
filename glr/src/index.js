@@ -201,12 +201,14 @@ function homePage(series, recent, user, next = new Map(), msg = "") {
 // The Results tab shows one season at a time, the newest first, with the same season box as Standings (Dec 2026;
 // before, every season was listed down the page). Races run outside every season stay at the bottom whichever season
 // is picked, so they aren't lost.
-function seriesPage(sr, user, url) {
-  const real = sr.seasons.filter(se => se.id), want = url ? Number(url.searchParams.get("season")) : 0;
-  const season = real.find(se => se.id === want) || real[0] || null;
-  let body = seriesTabs(sr, "results", real, season && season.id, user);
+function seriesPage(sr, user, url, seasons = null) {
+  // the box lists every season of the series, the upcoming one too; a season with no races yet says so
+  const list = seasons || sr.seasons.filter(se => se.id), picked = url ? pickSeason(list, url) : list[0] || null;
+  const season = picked ? sr.seasons.find(se => se.id === picked.id) || null : null;
+  let body = seriesTabs(sr, "results", list, picked && picked.id, user);
   if (!sr.seasons.length) body += `<p class="hint">No races uploaded yet.</p>`;
-  for (const se of sr.seasons.filter(se => se === season || !se.id)) body += `<h2>${esc(se.name)}</h2>` + (!se.id && canEdit(user, sr) ? `<p class="tag">Run outside a season in iRacing, so they don't count in the standings. Open a race and use <b>Add to a season</b> (Manage this race, at the bottom) to count it.</p>` : "") + raceTable(se.events);
+  else if (picked && !season) body += `<h2>${esc(picked.name)}</h2><p class="hint">No races yet in ${esc(picked.name)}.${picked.upcoming ? " It's the upcoming season: its results start with its first race." : ""}</p>`;
+  for (const se of sr.seasons.filter(se => se === season || (!se.id && !(picked && picked.upcoming)))) body += `<h2>${esc(se.name)}</h2>` + (!se.id && canEdit(user, sr) ? `<p class="tag">Run outside a season in iRacing, so they don't count in the standings. Open a race and use <b>Add to a season</b> (Manage this race, at the bottom) to count it.</p>` : "") + raceTable(se.events);
   return page(`${sr.short_name} results`, body, { user });
 }
 
@@ -813,9 +815,9 @@ function driverPage(d, user, { aliases = [], all = [], msg = "", discord = null 
 }
 
 // a series' directors' home: what needs doing, and where everything they can change is
-function directorPage(sr, seasons, user, { provisional = [], protests = [], queue = [], changes = [], missed = [], signup = null, points = null, msg = "" } = {}) {
+function directorPage(sr, seasons, user, { provisional = [], protests = [], queue = [], changes = [], missed = [], signup = null, points = null, msg = "", seasonId = null } = {}) {
   const S = `${BASE}/${esc(sr.slug)}`;
-  let body = seriesTabs(sr, "director", seasons, null, user);
+  let body = seriesTabs(sr, "director", seasons, seasonId, user);
   body += `<p class="tag">Only this series' Series Directors and Admins see this tab.</p>${msg ? `<p class="ok">${esc(msg)}</p>` : ""}<h2>Needs attention</h2>`;
   const todo = [];
   if (missed.length) todo.push(`<li><b>${missed.length} scheduled race${missed.length === 1 ? " has" : "s have"} no results</b> on the site yet. Upload the iRacing results file (or, if the race didn't run, remove it from the <a href="${S}/schedule">schedule</a>):<ul>${missed.map(r =>
@@ -860,11 +862,15 @@ function directorPage(sr, seasons, user, { provisional = [], protests = [], queu
   return page(`${sr.short_name} director`, body, { user });
 }
 
+// One season box on every tab of a series (Dec 2026): picking a season switches the whole series to it, and the tab
+// links carry the choice. Until then Schedule, Drivers and Director had no box and Results didn't list the upcoming
+// season, so adding a season showed up on the Rules tab only (ARCA, Dec 19, 2026). Stats and Drivers also offer
+// "All seasons".
 function seriesTabs(sr, on, seasons, seasonId, user) {
   const q = seasonId && seasonId !== "all" && seasons.length > 1 ? `?season=${seasonId}` : "";
-  const t = (k, label, href) => `<a class="${on === k ? "on" : ""}" href="${BASE}/${esc(sr.slug)}${href}${["drivers", "schedule", "director"].includes(k) ? "" : q}">${label}</a>`;
-  const opts = on === "stats" && seasons.length > 1 ? [...seasons, { id: "all", name: "All seasons" }] : seasons;
-  const pick = !["drivers", "schedule", "director"].includes(on) && opts.length > 1 ? `<form class="season" method="get"><select name="season" onchange="this.form.submit()">${opts.map(se =>
+  const t = (k, label, href) => `<a class="${on === k ? "on" : ""}" href="${BASE}/${esc(sr.slug)}${href}${q}">${label}</a>`;
+  const opts = ["stats", "drivers"].includes(on) && seasons.length > 1 ? [...seasons, { id: "all", name: "All seasons" }] : seasons;
+  const pick = opts.length > 1 ? `<form class="season" method="get"><select name="season" onchange="this.form.submit()">${opts.map(se =>
     `<option value="${se.id}"${se.id === seasonId ? " selected" : ""}>${esc(se.name)}${se.upcoming && seasons.length > 1 ? " (upcoming)" : ""}</option>`).join("")}</select></form>` : "";
   const logo = logoUrl(sr) ? `<img class="shlogo" src="${logoUrl(sr)}" alt="${esc(sr.short_name)} logo">` : "";
   return `<p class="crumb"><a href="${BASE}/">GLR</a></p><div class="shead">${logo}<div><h1>${esc(sr.short_name)}${sr.past ? ` <span class="cls">Past series</span>` : ""}${sr.hidden ? ` <span class="cls">Hidden</span>` : ""}</h1><p class="sub">${esc(sr.name)}${canEdit(user, sr) ? ` · <a href="${BASE}/${esc(sr.slug)}/edit">Edit series</a> · <a href="${BASE}/${esc(sr.slug)}/embed">Embed on a website</a>` : ""}${(sr.directors || []).length ? `<br>Series Director${sr.directors.length > 1 ? "s" : ""}: ${sr.directors.map(esc).join(", ")}` : ""}</p></div></div>
@@ -879,8 +885,8 @@ const rows=[...t.querySelectorAll('tr')].slice(1),v=r=>{const c=r.children[i],d=
 rows.sort((a,b)=>{const x=v(a),y=v(b);if(x===null)return 1;if(y===null)return -1;return (x<y?-1:x>y?1:0)*(asc?1:-1);});rows.forEach(r=>t.appendChild(r));});});
 document.querySelectorAll('input.search').forEach(s=>s.oninput=()=>{const q=s.value.trim().toLowerCase();document.querySelectorAll(s.dataset.rows).forEach(r=>r.hidden=q&&!r.textContent.toLowerCase().includes(q));});</script>`;
 
-function schedulePage(sr, rows, winners, user, msg = "", upName = "", reader = false) {
-  let body = seriesTabs(sr, "schedule", [], null, user);
+function schedulePage(sr, rows, winners, user, msg = "", upName = "", reader = false, seasons = [], season = null) {
+  let body = seriesTabs(sr, "schedule", seasons, season && season.id, user);
   const edit = canEdit(user, sr), now = Date.now() - 4 * 3600e3;
   if (msg) body += `<div class="msg ${/^(Added|Removed|Saved)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
   const up = rows.filter(r => !r.subsession_id && Date.parse(r.starts_at) >= now);
@@ -919,10 +925,25 @@ function schedulePage(sr, rows, winners, user, msg = "", upName = "", reader = f
   const title = (b, i) => b.name || (!b.season && upName) || (i > 0 && !b.season ? "Next season" : "");
   const count = b => `${b.rows.length} race${b.rows.length === 1 ? "" : "s"}`;
   if (!rows.length) body += `<p class="hint">No races on the schedule yet.${edit ? " Add them below." : ""}</p>`;
-  blocks.slice(firstLive).forEach((b, i) => { body += `<h2>${esc(title(b, firstLive + i) || "Schedule")} <span class="tag">${count(b)}</span></h2>` + table(b.rows); });
-  if (rows.length && !up.length) body += `<p class="hint">No upcoming races on the schedule.${edit ? " Add them below." : ""}</p>`;
-  const over = blocks.slice(0, firstLive).reverse();
-  if (over.length) body += `<details><summary>Earlier seasons (${count({ rows: over.flatMap(b => b.rows) })})</summary>${over.map(b => `<h2>${esc(b.name || "Earlier races")} <span class="tag">${count(b)}</span></h2>` + table(b.rows)).join("")}</details>`;
+  if (seasons.length > 1 && season) {
+    // With the season box: only the picked season's races. A block of races with results is its season's; races still to
+    // come that the grouping above calls the next season's are the upcoming season's. A block that fits neither shows
+    // with the season being raced, so no line is ever hidden.
+    const upSeason = seasons.find(se => se.upcoming);
+    blocks.forEach(b => { b.belongs = b.season || (upSeason ? upSeason.id : 0); });
+    const shown = blocks.filter(b => b.belongs === season.id || (!seasons.some(se => se.id === b.belongs) && season === seasons[0]));
+    if (rows.length && !shown.length) body += `<p class="hint">No races on the schedule for ${esc(season.name)} yet.${edit ? " Add them below." : ""}</p>`;
+    shown.forEach(b => { body += `<h2>${esc(b.name || (b.belongs === season.id ? season.name : "Next season"))} <span class="tag">${count(b)}</span></h2>` + table(b.rows); });
+    // the next race is in another season: say where, so nobody thinks there's nothing coming
+    const nb = next && !shown.some(b => b.rows.includes(next)) ? blocks.find(b => b.rows.includes(next)) : null, ns = nb && seasons.find(se => se.id === nb.belongs);
+    if (ns) body += `<p class="tag">Next race: ${esc(next.track)}, ${when(next.starts_at)}, in <a href="${BASE}/${esc(sr.slug)}/schedule?season=${ns.id}">${esc(ns.name)}</a>.</p>`;
+    else if (rows.length && !up.length) body += `<p class="hint">No upcoming races on the schedule.${edit ? " Add them below." : ""}</p>`;
+  } else {
+    blocks.slice(firstLive).forEach((b, i) => { body += `<h2>${esc(title(b, firstLive + i) || "Schedule")} <span class="tag">${count(b)}</span></h2>` + table(b.rows); });
+    if (rows.length && !up.length) body += `<p class="hint">No upcoming races on the schedule.${edit ? " Add them below." : ""}</p>`;
+    const over = blocks.slice(0, firstLive).reverse();
+    if (over.length) body += `<details><summary>Earlier seasons (${count({ rows: over.flatMap(b => b.rows) })})</summary>${over.map(b => `<h2>${esc(b.name || "Earlier races")} <span class="tag">${count(b)}</span></h2>` + table(b.rows)).join("")}</details>`;
+  }
   if (edit) body += `<h2>Add races</h2><form method="post"><div class="grid"><label>Date<br><input type="date" name="date" required></label>
       <label>Start (Eastern)<br><input type="time" name="time" value="20:00" required></label></div>
       <label for="st">Track</label><input type="text" id="st" name="track" maxlength="100" required>
@@ -996,14 +1017,15 @@ function statsPage(sr, seasons, seasonId, rows, races, user) {
   return page(`${sr.short_name} stats`, body, { user });
 }
 
-function seriesDriversPage(sr, rows, roster, user, msg = "", entry = null) {
-  let body = seriesTabs(sr, "drivers", [], null, user);
+function seriesDriversPage(sr, rows, roster, user, msg = "", entry = null, seasons = [], seasonId = null, label = "", entryHint = "") {
+  let body = seriesTabs(sr, "drivers", seasons, seasonId, user);
   if (entry) body += entryList(sr, entry, user);
+  else body += entryHint;
   const edit = canEdit(user, sr), raced = new Set(rows.map(r => r.custId)), mine = new Set(roster.map(r => r.cust_id));
   const list = [...rows.map(r => ({ ...r, added: mine.has(r.custId) })),
     ...roster.filter(r => !raced.has(r.cust_id)).map(r => ({ custId: r.cust_id, name: r.name, number: r.car_number, starts: 0, wins: 0, first: "", last: "", added: true }))]
     .sort((a, b) => b.starts - a.starts || a.name.localeCompare(b.name));
-  body += `<p class="tag">${list.length} driver${list.length === 1 ? "" : "s"}: everyone who has raced in ${esc(sr.short_name)}${roster.length ? ", plus drivers its Series Director or an Admin has added" : ""}.</p>`;
+  body += `<p class="tag">${list.length} driver${list.length === 1 ? "" : "s"}: everyone who ${label ? `raced in ${esc(label)}` : `has raced in ${esc(sr.short_name)}`}${roster.length ? ", plus drivers its Series Director or an Admin has added" : ""}.${label ? ` Pick "All seasons" above for everyone who has raced in ${esc(sr.short_name)}.` : ""}</p>`;
   if (msg) body += `<div class="msg ${/^(Added|Removed)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
   body += `<input type="search" class="search" placeholder="Find a driver" data-rows="#dl tr.d">`;
   body += `<div class="wrap"><table class="sortable" id="dl"><tr><th class="n sort" data-dir="asc">#</th><th class="sort" data-dir="asc">Driver</th><th class="n">iRacing ID</th>
@@ -1268,7 +1290,8 @@ function teamsPage(sr, seasons, season, user, { teams = [], ts = null, problems 
 
 function standingsPage(sr, seasons, season, st, user) {
   let body = seriesTabs(sr, "standings", seasons, season && season.id, user);
-  body += season ? `<p class="tag">${esc(season.name)}</p>` + standingsBody(st) : `<p class="hint">No races uploaded yet.</p>`;
+  body += !season ? `<p class="hint">No races uploaded yet.</p>` : season.races === 0 ? `<p class="tag">${esc(season.name)}</p><p class="hint">No races yet in ${esc(season.name)}. Its standings start with its first race.</p>`
+    : `<p class="tag">${esc(season.name)}</p>` + standingsBody(st);
   return page(`${sr.short_name} standings`, body, { user });
 }
 
@@ -2985,13 +3008,14 @@ const site = {
             // Saved: send the browser to a fresh copy of the page, so reloading it can't send the form again.
             // Gen 4, Dec 6, 2026: the page reloads itself after "Upload results", and each reload added the
             // race that had been added last (Legacy Texas, a dozen times).
-            return Response.redirect(`${url.origin}${path}?done=${encodeURIComponent(msg)}`, 303);
+            return Response.redirect(`${url.origin}${path}?${/^-?\d+$/.test(url.searchParams.get("season") || "") ? `season=${url.searchParams.get("season")}&` : ""}done=${encodeURIComponent(msg)}`, 303);
           } catch (e) { msg = e.message; }
         } else if (!api && /^(Added|Removed|Saved) /.test(url.searchParams.get("done") || "")) msg = url.searchParams.get("done").slice(0, 160);
         const rows = await listSchedule(db, sr.id);
         if (api) return json({ ok: true, series: sr.short_name, races: rows.map(r => ({ startsAt: r.starts_at, track: r.track, layout: r.layout, length: r.length, notes: r.notes, subsessionId: r.subsession_id || null })) });
         const w = new Map((await listEvents(db, { series: sr.id })).map(e => [e.subsession_id, e.winners]));
-        return schedulePage(sr, rows, w, user, msg, ((await upcomingSeason(db, sr.id)) || {}).name || "", !!env.ANTHROPIC_API_KEY);
+        const schedSeasons = await seasonsOf(db, sr.id);
+        return schedulePage(sr, rows, w, user, msg, ((await upcomingSeason(db, sr.id)) || {}).name || "", !!env.ANTHROPIC_API_KEY, schedSeasons, pickSeason(schedSeasons, url));
       }
       if ((m = path.match(/^\/([a-z0-9-]+)\/widget\/(standings|teams|schedule|results)$/))) {
         const sr = await getSeries(db, m[1]);
@@ -3036,7 +3060,7 @@ const site = {
         // the points check never stops the tab from opening
         const points = nowSeason ? await (async () => { const st = await seasonStandings(db, sr, nowSeason);
           return { season: nowSeason, ...pointsHealth(st.rules, st.events, st, await pointsExtras(db, nowSeason.id)) }; })().catch(e => { console.log(`points check failed for ${sr.slug}: ${e && e.message}`); return null; }) : null;
-        return directorPage(sr, seasonList, user, { points, msg,
+        return directorPage(sr, seasonList, user, { points, msg, seasonId: (pickSeason(seasonList, url) || {}).id || null,
           provisional: (await listEvents(db, { series: sr.id })).filter(e => e.status !== "official"),
           protests: await listProtests(db, { seriesIds: [sr.id], open: true }),
           queue: await queueFor(db, sr.id),
@@ -3095,11 +3119,22 @@ const site = {
             }
           } catch (e) { msg = e.message; }
         }
-        const [rows, roster] = await Promise.all([seriesEvents(db, sr.id).then(computeStats), listRoster(db, sr.id)]);
+        // the Drivers tab follows the season box: who raced that season, or everyone with "All seasons". The data address
+        // and a series with one season keep the whole list.
+        const dSeasons = await seasonsOf(db, sr.id), dAll = api || dSeasons.length < 2 || url.searchParams.get("season") === "all", dSeason = dAll ? null : pickSeason(dSeasons, url);
+        const [rows, allRoster] = await Promise.all([seriesEvents(db, sr.id, dSeason ? dSeason.id : null).then(computeStats), listRoster(db, sr.id)]);
+        // drivers added by hand haven't raced: they're listed with everyone, the season being raced and the upcoming one
+        const roster = dAll || dSeason.upcoming || dSeason === dSeasons[0] ? allRoster : [];
         if (api) return json({ ok: true, series: sr.short_name, drivers: rows.map(r => ({ custId: r.custId, name: r.name, number: r.number, starts: r.starts, wins: r.wins, first: r.first, last: r.last })),
           added: roster.map(r => ({ custId: r.cust_id, name: r.name, number: r.car_number })) });
         const round = await currentRound(db, sr.id);
-        return seriesDriversPage(sr, rows, roster, user, msg, round ? { round, list: activeOf(await listSignups(db, round.id)) } : null);
+        // the entry list from signups shows with the upcoming season, or with the season being raced when there's none
+        const dUp = dSeasons.find(se => se.upcoming);
+        const showEntry = round && (dSeasons.length < 2 || (dSeason && (dSeason.upcoming || (dSeason === dSeasons[0] && !dSeasons.some(se => se.upcoming)))));
+        return seriesDriversPage(sr, rows, roster, user, msg, showEntry ? { round, list: activeOf(await listSignups(db, round.id)) } : null,
+          dSeasons, dSeasons.length < 2 ? null : dAll ? "all" : dSeason.id, dSeason ? dSeason.name : "",
+          // the entry list is with the upcoming season: say so where it isn't shown, so signups aren't missed
+          round && !showEntry && dUp ? `<p class="tag">Signups for ${esc(round.name)}: <a href="${BASE}/${esc(sr.slug)}/drivers?season=${dUp.id}">see its entry list</a>.</p>` : "");
       }
       if ((m = path.match(/^\/([a-z0-9-]+)\/(standings|teams)\/card$/))) {          // the picture for Discord (standings cards, above)
         const sr = await getSeries(db, m[1]);
@@ -3333,7 +3368,7 @@ const site = {
         }
         return seriesEditPage(sr, user, "", await queueFor(db, sr.id), "", await dirOpts(db, sr.id, env, user));
       }
-      if ((m = path.match(/^\/([a-z0-9-]+)$/))) { const sr = await getSeries(db, m[1]); if (sr) return seriesPage(sr, user, url); }
+      if ((m = path.match(/^\/([a-z0-9-]+)$/))) { const sr = await getSeries(db, m[1]); if (sr) return seriesPage(sr, user, url, await seasonsOf(db, sr.id)); }
       return notFound("Check the link.", user);
     } catch (e) {
       console.error(e);

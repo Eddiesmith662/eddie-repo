@@ -135,7 +135,9 @@ test("the director approves, declines with a reason, changes and releases; a num
   assert.deepEqual(s.rows(), ["Racer B #42 released", "Racer C #88 declined", "Racer C #3 pending", "Racer A #1 approved"]);
   // the public entry list, the CSV and History
   s.cookie = "";
-  const drivers = text((await s.page("/test-cup/drivers")).html);
+  // (the entry list is with the upcoming season in the season box; the season being raced points to it. Dec 2026)
+  assert.match((await s.page("/test-cup/drivers")).html, /Signups for 2027 Season 1: <a href="\/test-cup\/drivers\?season=-4242">see its entry list<\/a>/);
+  const drivers = text((await s.page("/test-cup/drivers?season=-4242")).html);
   assert.match(drivers, /2027 Season 1 entry list 2 drivers signed up.*1 Racer A Approved 3 Racer C Waiting for the Series Director/);
   assert.equal((await s.page(P + ".csv")).status, 302);
   await s.signIn(ADMIN);

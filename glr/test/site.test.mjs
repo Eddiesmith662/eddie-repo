@@ -400,12 +400,17 @@ test("the Schedule tab lists the season in order, first race to last, with past 
   // races more than five weeks after the season's last one are the next season's
   assert.match(page, /Next season 1 race Race When/);
   assert.ok(at("Last Oval") < at("New Season Oval"));
-  // the season that's over is folded away underneath
-  assert.match(html, /<details><summary>Earlier seasons \(1 race\)<\/summary><h2>Test Cup Season 0/);
-  assert.ok(at("New Season Oval") < at("Old Oval"));
-  // a Series Director who added the next season sees its name
+  // the season that's over isn't on this page: it's its own choice in the season box (Dec 2026; it used to be folded away underneath)
+  assert.doesNotMatch(page, /Old Oval|Earlier seasons/);
+  assert.match(html, /<select name="season"/);
+  const old = text((await s.page("/test-cup/schedule?season=400")).html);
+  assert.match(old, /Test Cup Season 0 1 race Race When/);
+  assert.doesNotMatch(old, /First Oval|New Season Oval/);
+  assert.match(old, /Next race: Next Oval, .{5,40}, in Test Cup Season 1 \./);             // the next race is in another season: it says where
+  // once a Series Director adds the next season, its races are under it and not under the season being raced
   await s.post("/test-cup/rules", { action: "season_add", name: "2027 Season 1" });
-  assert.match(text((await s.page("/test-cup/schedule")).html), /2027 Season 1 1 race Race When/);
+  assert.doesNotMatch(text((await s.page("/test-cup/schedule")).html), /New Season Oval|Next season/);
+  assert.match(text((await s.page("/test-cup/schedule?season=-4242")).html), /2027 Season 1 1 race Race When .* New Season Oval/);
 });
 
 test("playoff standings say how many of the round's races are run: 'Round of 8 - after race 1 of 2'", async () => {
