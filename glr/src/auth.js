@@ -55,10 +55,11 @@ async function schema(db) {
   return ready;
 }
 
-// the roles that matter here: the admin role, the Series Director role, the Race Control role and the producer role
+// the roles that matter here: the admin role, the Series Director role, the Race Control role, the producer role, and
+// Pit Crew (Dec 2026: a series that needs a Pit Crew membership checks it when a driver signs up)
 async function relevant(env, roles) {
-  const rc = await getSetting(env.DB, "steward_role"), pr = await getSetting(env.DB, "producer_role"), so = await getSetting(env.DB, "official_role");
-  return roles.filter(r => r === env.DISCORD_ROLE_ID || (rc && r === rc) || (pr && r === pr) || (so && r === so));
+  const rc = await getSetting(env.DB, "steward_role"), pr = await getSetting(env.DB, "producer_role"), so = await getSetting(env.DB, "official_role"), pc = await getSetting(env.DB, "pitcrew_role");
+  return roles.filter(r => r === env.DISCORD_ROLE_ID || (rc && r === rc) || (pr && r === pr) || (so && r === so) || (pc && r === pc));
 }
 
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");

@@ -22,6 +22,11 @@ async function setup({ keep = -1, open = 3 } = {}) {
     return s.post(`/${slug}/signups`, { action: "round", name: "2027 Season 1", keep_date: dayStr(k), keep_time: "00:01", open_date: dayStr(o), open_time: "00:01" }); };
   s.as = async (n, nick, cust) => { await s.signIn(who(n, nick)); if (cust) await s.post("/me/driver", { cust: String(cust) }); };
   s.rid = slug => s.DB.raw.prepare("SELECT r.id FROM signup_rounds r JOIN series sr ON sr.id = r.series_id WHERE sr.slug = ? ORDER BY r.id DESC").get(slug).id;
+  // Full or part time is asked on every signup since Dec 2026 (step 3 of driver onboarding). These tests are about
+  // numbers and windows, so they sign up full time unless they say otherwise.
+  const post = s.post;
+  s.post = (path, fields) => { if (path === "/signup" && fields && fields.action === "signup") { fields = { ...fields };
+    for (const k of Object.keys(fields)) if (/^s_\d+$/.test(k) && !(("c_" + k.slice(2)) in fields)) fields["c_" + k.slice(2)] = "full"; } return post(path, fields); };
   s.rows = () => s.DB.raw.prepare("SELECT name, number, status FROM signups ORDER BY id").all().map(x => `${x.name} #${x.number} ${x.status}`);
   return s;
 }
@@ -118,7 +123,7 @@ test("the director approves, declines with a reason, changes and releases; a num
   assert.match(text((await s.page("/signup")).html), /Declined #88: Reserved for the pace car/);
   await s.post("/signup", { action: "signup", [`s_${rid}`]: "1", [`n_${rid}`]: "3" });
   await s.signIn(who(1, "Racer B"));
-  assert.match(text((await s.page("/signup")).html), /#24 Approved To change it, ask the Series Director/);
+  assert.match(text((await s.page("/signup")).html), /#24 · Full time Approved To change it, ask the Series Director/);
   assert.match(text((await s.post("/signup", { action: "withdraw", withdraw: String(rid) })).html), /Your #24 is approved\. Ask the Series Director to release it/);
   // the director changes a number, signs a driver up, and releases one
   await s.signIn(ADMIN);
@@ -134,7 +139,7 @@ test("the director approves, declines with a reason, changes and releases; a num
   assert.match(drivers, /2027 Season 1 entry list 2 drivers signed up.*1 Racer A Approved 3 Racer C Waiting for the Series Director/);
   assert.equal((await s.page(P + ".csv")).status, 302);
   await s.signIn(ADMIN);
-  assert.equal((await s.page(P + ".csv")).html, "Number,Driver,iRacing ID,Status\r\n1,Racer A,100,Approved\r\n3,Racer C,102,Waiting\r\n");
+  assert.equal((await s.page(P + ".csv")).html, "Number,Driver,iRacing ID,Status,Full or part time,Answer\r\n1,Racer A,100,Approved,,\r\n3,Racer C,102,Waiting,Full time,\r\n");
   const hist = text((await s.page("/history")).html);
   for (const x of [/Signups opened for 2027 Season 1/, /Signup approved: Racer B #24/, /Signup declined: Racer C #88 \(2027 Season 1\): Reserved for the pace car/,
     /Car number changed: Racer B #24 → #42/, /Driver signed up by a Series Director or Admin: Racer A #1/, /Number released: #42, Racer B/]) assert.match(hist, x);

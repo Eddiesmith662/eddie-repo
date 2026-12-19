@@ -46,9 +46,9 @@ import { latestRelease } from "./release.js";
 import { systemPrompt, cleanTurns, askClaude, HELP_PER_DAY } from "./help.js";
 import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } from "./schedule-picture.js";
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
-  changeNumber, raceFlags, entryCsv, newDriver } from "./signups.js";
+  changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, placeEvent, moveSeason, pointsExtras,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -1854,18 +1854,29 @@ function entryList(sr, { round, list }, user) {
 }
 
 // the Sign up page: every series taking signups on one form
-function signupPage(user, cards, { msgs = [], same = "" } = {}) {
+// full or part time, and the series' own question, on a series' card of the Sign up page
+const signupExtras = c => { const r = c.round, q = seriesQuestion(r), m = c.mine && c.mine.status === "pending" ? c.mine : null, com = c.com || (m && m.commitment) || "", ans = c.ans || (m && m.answer) || "";
+  return `<div class="pick" style="margin-top:8px"><label style="margin:0">I'll race <select name="c_${r.id}"><option value="">Choose</option>${Object.keys(COMMIT).map(k => `<option value="${k}"${k === com ? " selected" : ""}>${COMMIT[k]} (${COMMIT_HINT[k]})</option>`).join("")}</select></label>
+    ${q ? `<label style="margin:0">${esc(q.question)} <select name="a_${r.id}"><option value="">Choose</option>${q.options.map(o => `<option${o === ans ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>` : ""}</div>`; };
+const PIT_URL = "https://goatlockerracing.org/pit-crew/";
+// the Discord role line on a signup: given, taken off, or why not yet
+const roleLine = (x, name) => !x.role_want ? "" : x.role_ok ? (x.role_want === "give" ? `<span class="st good">Given</span> ${esc(name)}` : `<span class="st">Taken off</span>`)
+  : `<span class="st bad">${x.role_want === "give" ? "Not given yet" : "Not taken off yet"}</span> ${esc(x.role_error || "Waiting.")}`;
+
+function signupPage(user, cards, { msgs = [], same = "", pit = "", mustRegister = false } = {}) {
   let body = SIGNUP_CSS + `<h1>Sign up</h1><p class="sub">Sign up for the series you want to race in next season and pick your car number in each. Numbers are separate for each series. Every signup is checked by the Series Director before it's final.</p>`;
   for (const m of msgs) body += `<div class="msg ${m.ok ? "ok" : "bad"}">${esc(m.text)}</div>`;
   if (!cards.length) return page("Sign up", body + `<p class="hint">No series is taking signups right now.</p>`, { user });
   if (!user) body += `<p class="hint"><a href="${BASE}/login?back=${BASE}/signup">Sign in with Discord</a> to sign up.</p>`;
+  else if (mustRegister) body += `<div class="su"><h2>First: register</h2><p>Registering is one page, once. It tells the site which driver you are and gives you the Verified role in the GLR Discord. Then come back here to pick your series.</p>
+    <p><a class="btn" style="text-decoration:none;display:inline-block" href="${BASE}/register?back=${BASE}/signup">Register</a></p></div>`;
   else if (!user.cust) body += `<div class="su"><h2>First: which driver are you?</h2>
     <p>If you've raced in GLR before, <a href="${BASE}/me/driver?back=${BASE}/signup"><b>pick yourself from the list</b></a>.</p>
     <p>If you haven't raced in GLR yet, tell us who you are:</p>
     <form method="post"><input type="hidden" name="action" value="newdriver"><div class="grid"><label>Your iRacing ID<br><input type="number" name="cust" required min="1"></label>
     <label>Your name, as in iRacing<br><input type="text" name="name" maxlength="60" required></label></div>
     <p class="tag">Your iRacing ID is the customer ID number on your iRacing account page.</p><p><button class="btn">That's me</button></p></form></div>`;
-  const can = !!(user && user.cust), anyOpen = cards.some(c => c.state === "open" && !(c.mine && c.mine.status === "approved"));
+  const can = !!(user && user.cust) && !mustRegister, anyOpen = cards.some(c => c.state === "open" && !(c.mine && c.mine.status === "approved"));
   let form = "", pickable = 0;
   if (can && anyOpen) form += `<div class="su"><div class="pick"><label for="same" style="margin:0"><b>Same number in every series I tick:</b></label>
     <input type="text" id="same" name="same" inputmode="numeric" maxlength="4" value="${esc(same)}" placeholder="24">
@@ -1873,18 +1884,19 @@ function signupPage(user, cards, { msgs = [], same = "" } = {}) {
   for (const c of cards) {
     const { round: r, state, list, hold, mine } = c, active = mine && (mine.status === "pending" || mine.status === "approved");
     let h = `<div class="su"><h2><a href="${BASE}/${esc(r.slug)}/drivers">${esc(r.short_name)}</a> · ${esc(r.name)}</h2><p class="tag">${windowLine(r, state)}</p>`;
-    if (active) h += `<p><b>#${esc(mine.number)}</b> ${mine.status === "approved" ? `<span class="pill ok">Approved</span> <span class="tag">To change it, ask the Series Director.</span>`
+    if (r.needs_pitcrew) h += `<p class="tag" style="white-space:normal"><b>Needs an active Pit Crew membership.</b>${!user || !pit ? "" : (user.roles || []).includes(pit) ? " You have the Pit Crew role in Discord." : ` You don't have the Pit Crew role in Discord, so you can't sign up for this series yet. Join or renew at <a href="${PIT_URL}" target="_blank" rel="noopener noreferrer">goatlockerracing.org/pit-crew</a>.`}</p>`;
+    if (active) h += `<p><b>#${esc(mine.number)}</b>${mine.commitment ? ` · ${COMMIT[mine.commitment]}` : ""}${mine.answer ? ` · ${esc(mine.answer)}` : ""} ${mine.status === "approved" ? `<span class="pill ok">Approved</span> <span class="tag">To change it, ask the Series Director.</span>${mine.role_want === "give" ? `<br><span class="tag">The ${esc(r.short_name)} role in Discord:</span> ${roleLine(mine, "")}` : ""}`
       : `<span class="pill wait">Waiting for the Series Director</span> <button class="link" form="wd" name="withdraw" value="${r.id}">Withdraw</button>`}</p>`;
     else if (mine && mine.status === "declined") h += `<p><span class="pill no">Declined</span> #${esc(mine.number)}: ${esc(mine.note)} <span class="tag">You can sign up again.</span></p>`;
     else if (mine && mine.status === "released") h += `<p><span class="pill no">Released</span> The Series Director released your #${esc(mine.number)}. <span class="tag">You can sign up again.</span></p>`;
     if (can && !(mine && mine.status === "approved")) {
       if (state === "keep" && !active) {
-        if (hold && hold.mine) { pickable++; h += `<label class="chk"><input type="checkbox" name="s_${r.id}" value="1" checked> <span>Keep <b>#${esc(hold.number)}</b>, my number last season</span></label>`; }
+        if (hold && hold.mine) { pickable++; h += `<label class="chk"><input type="checkbox" name="s_${r.id}" value="1" checked> <span>Keep <b>#${esc(hold.number)}</b>, my number last season</span></label>` + signupExtras(c); }
         else h += `<p class="tag">${hold ? `Last season you and ${esc(hold.holder)} both ran #${esc(hold.number)}, and it's held for ${esc(hold.holder)}, who ran it in more races.` : `You didn't race in ${esc(r.short_name)} last season, so there's no number to keep.`} You can pick a number when signups open to everyone.</p>`;
       } else if (state === "open") {
         pickable++;
         h += `<div class="pick"><label class="chk" style="margin:0"><input type="checkbox" name="s_${r.id}" value="1"${c.ticked ? " checked" : ""}> <span>${active ? "Change my number to" : "Sign me up, with number"}</span></label>
-          <input type="text" name="n_${r.id}" inputmode="numeric" maxlength="4" value="${esc(c.value || "")}" placeholder="${active ? esc(mine.number) : "#"}"></div>`;
+          <input type="text" name="n_${r.id}" inputmode="numeric" maxlength="4" value="${esc(c.value || "")}" placeholder="${active ? esc(mine.number) : "#"}"></div>` + signupExtras(c);
       }
     }
     if (state !== "soon") h += takenLine(list);
@@ -1898,7 +1910,7 @@ function signupPage(user, cards, { msgs = [], same = "" } = {}) {
 function signupsAdminPage(sr, user, { round, list = [], held = null, flags = null, msg = "", upcoming = null } = {}) {
   const S = `${BASE}/${esc(sr.slug)}`, state = roundState(round), hid = (a, id) => `<input type="hidden" name="action" value="${a}">${id ? `<input type="hidden" name="id" value="${id}">` : ""}`;
   let body = seriesTabs(sr, "director", [], null, user) + SIGNUP_CSS + `<p class="crumb"><a href="${S}/director">Director</a> › Signups and car numbers</p>`;
-  if (msg) body += `<div class="msg ${/^(Saved|Opened|Closed|Reopened|Approved|Declined|Released|Changed|Added)/.test(msg) ? "ok" : "bad"}" id="top">${esc(msg)}</div>`;
+  if (msg) body += `<div class="msg ${/^(Saved|Opened|Closed|Reopened|Approved|Declined|Released|Changed|Added|Given|Taken)/.test(msg) ? "ok" : "bad"}" id="top">${esc(msg)}</div>`;
   const k = round && state !== "closed" ? etParts(round.keep_at) : { date: "", time: "12:00" }, o = round && state !== "closed" ? etParts(round.open_at) : { date: "", time: "12:00" };
   body += `<h2>${!round ? "Open signups" : state === "closed" ? "Open signups for a new season" : esc(round.name)}</h2>`;
   if (round) body += `<p class="tag">${state === "closed" ? `${esc(round.name)}: signups are closed.` : windowLine(round, state)} ${state === "closed"
@@ -1909,7 +1921,14 @@ function signupsAdminPage(sr, user, { round, list = [], held = null, flags = nul
     <label>Opens to everyone<br><input type="date" name="open_date" required value="${o.date}"> <input type="time" name="open_time" value="${o.time}" style="width:120px"></label></div>
     <p class="tag">Times are Eastern. In the first window, drivers who raced last season can keep their number and nobody else can take it. After that, every number not kept is first come, first served. Every signup waits for your approval.</p>
     <p><button class="btn">${round && state !== "closed" ? "Save" : "Open signups"}</button></p></form>`;
-  if (!round) return page(`${sr.short_name} signups`, body, { user });
+  const sq = seriesQuestion(sr);
+  const questionForm = `<h2 id="question">A question for drivers signing up</h2><p class="tag" style="white-space:normal">One extra question on this series' signup, with a list of answers to pick from: for example the class and car in a multi-class series. Leave the question empty to ask nothing. ${sq ? `Asked now: <b>${esc(sq.question)}</b> (${sq.options.length} answers).` : "Nothing is asked now."}</p>
+    <form method="post" action="#question">${hid("question")}<label for="qq">Question</label><input type="text" id="qq" name="question" maxlength="120" value="${esc(sr.question || "")}" placeholder="Which class and car will you race?" style="max-width:520px">
+    <label for="qo">Answers, one per line</label><textarea id="qo" name="options" rows="6" style="max-width:520px">${esc(sr.question_options || "")}</textarea><p><button class="btn ghost">Save question</button></p></form>`;
+  if (!round) return page(`${sr.short_name} signups`, body + questionForm, { user });
+  if (!sr.driver_role) body += `<p class="tag" style="white-space:normal"><b>No Discord role is set for ${esc(sr.short_name)}'s drivers,</b> so approving a signup gives no role. An Admin can set it on <a href="${S}/edit">Edit series</a>.</p>`;
+  if (sr.needs_pitcrew) body += `<p class="tag" style="white-space:normal"><b>This series needs Pit Crew membership.</b> A driver without the Pit Crew role in Discord can't sign themself up. Signing a driver up yourself, below, skips that check.</p>`;
+  const racing = x => `${COMMIT[x.commitment] || ""}${x.answer ? `${x.commitment ? " · " : ""}${esc(x.answer)}` : ""}`;
 
   if (flags) body += `<h2 id="flags">Car numbers in the last race</h2><p class="tag"><a href="${BASE}/results/${flags.event.subsession_id}">${day(flags.event.start_time)} · ${esc(flags.event.track)}</a>. Nothing is blocked: this is for you to follow up.</p><ul class="todo">
     ${flags.different.map(x => `<li><b>${esc(x.name)}</b> ran #${esc(x.ran)}, signed up as #${esc(x.signed)}.</li>`).join("")}
@@ -1917,33 +1936,52 @@ function signupsAdminPage(sr, user, { round, list = [], held = null, flags = nul
 
   const waiting = list.filter(x => x.status === "pending"), active = activeOf(list);
   body += `<h2>Waiting for you (${waiting.length})</h2>`;
-  body += waiting.length ? `<div class="wrap"><table><tr><th class="n">#</th><th>Driver</th><th>Signed up</th><th></th></tr>${waiting.map(x => `<tr><td class="n"><b>${esc(x.number)}</b></td>
-    <td>${driverLink(x.cust_id, x.name)}${x.kept ? ` <span class="tag">kept from last season</span>` : ""}</td><td>${when(x.created_at)}</td>
+  body += waiting.length ? `<div class="wrap"><table><tr><th class="n">#</th><th>Driver</th><th>Racing</th><th>Signed up</th><th></th></tr>${waiting.map(x => `<tr><td class="n"><b>${esc(x.number)}</b></td>
+    <td>${driverLink(x.cust_id, x.name)}${x.kept ? ` <span class="tag">kept from last season</span>` : ""}</td><td style="white-space:normal">${racing(x)}</td><td>${when(x.created_at)}</td>
     <td style="white-space:normal"><form method="post" style="display:inline">${hid("approve", x.id)}<button class="btn">Approve</button></form>
       <form method="post" style="display:inline-flex;gap:6px;margin-left:10px">${hid("decline", x.id)}<input type="text" name="reason" maxlength="200" placeholder="Reason (the driver sees it)" required style="width:220px"><button class="link">Decline</button></form></td></tr>`).join("")}</table></div>`
     : `<p class="hint">No signups waiting.</p>`;
 
   body += `<h2>Entry list (${active.length})</h2><p class="tag"><a href="${S}/signups.csv">Download as CSV</a> to enter the numbers in the iRacing league: the site can't set them there. A number is only freed when you decline or release it.</p>`;
-  if (active.length) body += `<div class="wrap"><table><tr><th class="n">#</th><th>Driver</th><th class="n">iRacing ID</th><th>Signup</th><th>Change number</th><th></th></tr>${active.map(x => `<tr><td class="n"><b>${esc(x.number)}</b></td>
-    <td>${driverLink(x.cust_id, x.name)}</td><td class="n tag">${x.cust_id}</td><td>${x.status === "approved" ? `<span class="pill ok">Approved</span>` : `<span class="pill wait">Waiting</span>`}</td>
+  if (active.length) body += `<div class="wrap"><table><tr><th class="n">#</th><th>Driver</th><th class="n">iRacing ID</th><th>Racing</th><th>Signup</th><th>Discord role</th><th>Change number</th><th></th></tr>${active.map(x => `<tr><td class="n"><b>${esc(x.number)}</b></td>
+    <td>${driverLink(x.cust_id, x.name)}</td><td class="n tag">${x.cust_id}</td><td style="white-space:normal">${racing(x)}</td><td>${x.status === "approved" ? `<span class="pill ok">Approved</span>` : `<span class="pill wait">Waiting</span>`}</td>
+    <td style="white-space:normal">${roleLine(x, "")}${x.role_want && !x.role_ok ? `<form method="post" style="display:inline">${hid("role", x.id)} <button class="link">Try again</button></form>` : ""}</td>
     <td><form method="post" style="display:inline-flex;gap:6px">${hid("number", x.id)}<input type="text" name="number" inputmode="numeric" maxlength="4" required style="width:70px"><button class="link">Change</button></form></td>
     <td><form method="post" onsubmit="return confirm('Release #${esc(x.number)}? ${esc(String(x.name).replace(/['"\\]/g, ""))} comes off the entry list and the number is free.')">${hid("release", x.id)}<button class="link">Release</button></form></td></tr>`).join("")}</table></div>`;
   if (held && held.length) body += `<p class="tag nums"><b>Held for last season's drivers until ${when(round.open_at)}:</b> ${held.map(x => `#${esc(x.number)} ${esc(x.name)}`).join(", ")}</p>`;
 
   body += `<h2>Sign a driver up yourself</h2><form method="post">${hid("add")}<div class="grid"><label>iRacing ID<br><input type="number" name="cust" required min="1"></label>
-    <label>Car number<br><input type="text" name="number" inputmode="numeric" maxlength="4" required style="width:90px"></label></div>
+    <label>Car number<br><input type="text" name="number" inputmode="numeric" maxlength="4" required style="width:90px"></label>
+    <label>Racing<br><select name="commitment">${Object.keys(COMMIT).map(k => `<option value="${k}">${COMMIT[k]}</option>`).join("")}</select></label>${sq ? `<label>${esc(sq.question)}<br><select name="answer"><option value="">Not said</option>${sq.options.map(o => `<option>${esc(o)}</option>`).join("")}</select></label>` : ""}</div>
     <label for="an">Name</label><input type="text" id="an" name="name" maxlength="80">
-    <p class="tag">Approved straight away. Leave the name empty for a driver the site already knows. If they're already signed up, this changes their number.</p><p><button class="btn">Sign up</button></p></form>`;
+    <p class="tag">Approved straight away, and they get the series' Discord role. Leave the name empty for a driver the site already knows. If they're already signed up, this changes their number.</p><p><button class="btn">Sign up</button></p></form>`;
   const gone = list.filter(x => x.status === "declined" || x.status === "released" || x.status === "withdrawn").sort((a, b) => b.id - a.id).slice(0, 30);
   if (gone.length) body += `<h2>No longer signed up</h2><div class="wrap"><table><tr><th class="n">#</th><th>Driver</th><th>What happened</th></tr>${gone.map(x => `<tr><td class="n">${esc(x.number)}</td><td>${esc(x.name)}</td>
     <td style="white-space:normal">${x.status === "declined" ? `Declined by ${esc(whoName(x.decided_by))}: ${esc(x.note)}` : x.status === "released" ? `Released by ${esc(whoName(x.decided_by))}` : "Withdrawn by the driver"} · ${day(x.decided_at)}</td></tr>`).join("")}</table></div>`;
-  return page(`${sr.short_name} signups`, body, { user });
+  return page(`${sr.short_name} signups`, body + questionForm, { user });
 }
 
 // the routes for /signup and /<series>/signups[.csv]; null when the path is something else
+// signups whose season is over close by themselves (signups.js); History says so
+async function autoCloseSignups(db) {
+  for (const r of await closeFinishedRounds(db)) await logChange(db, { by: "site", seriesId: r.series_id, kind: "signup", summary: `Signups closed by themselves for ${r.name}: the season's last scheduled race is official` });
+}
+// what happened to the Discord role, as a sentence for the director, and into History
+async function roleReport(db, by, sr, s, rr) {
+  if (!rr || rr.none) return "";
+  const give = rr.want === "give";
+  await logChange(db, { by, seriesId: sr.id, kind: "signup", summary: rr.ok ? `Discord role ${give ? "given to" : "taken off"} ${s.name} (${sr.short_name})` : `Couldn't ${give ? "give" : "take off"} ${s.name}'s Discord role (${sr.short_name}): ${rr.error}` });
+  return rr.ok ? (give ? ` They have the ${sr.short_name} role in Discord.` : ` The ${sr.short_name} role was taken off in Discord.`)
+    : ` The Discord role wasn't ${give ? "given" : "taken off"}: ${rr.error}${rr.retry ? " The site will keep trying." : ""}`;
+}
+
 async function signupRoutes(request, env, db, url, path, user) {
   let m;
   if (path === `${BASE}/signup`) {
+    await autoCloseSignups(db);
+    const pit = await getSetting(db, "pitcrew_role") || "";
+    // once registration is open, a driver registers before signing up for a series
+    const mustRegister = !!user && await getSetting(db, "registration_open") === "1" && !await getRegistration(db, user.id);
     const rounds = (await liveRounds(db)).filter(r => shown({ hidden: r.hidden, id: r.series_id }, user)), msgs = [], vals = new Map();
     let same = "";
     if (request.method === "POST") {
@@ -1962,7 +2000,8 @@ async function signupRoutes(request, env, db, url, path, user) {
               msgs.push({ ok: true, text: `Welcome, ${d.name}. Now pick your series and numbers.` }); }
           }
         } catch (e) { msgs.push({ text: e.message }); }
-      } else if (!user.cust) msgs.push({ text: "First tell the site which driver you are." });
+      } else if (mustRegister) msgs.push({ text: "Register first: it's one page, once." });
+      else if (!user.cust) msgs.push({ text: "First tell the site which driver you are." });
       else if (wd) {
         const r = rounds.find(x => x.id === wd);
         try { if (!r) throw new Error("Signups aren't open for that series."); const s = await withdraw(db, r, user.cust); msgs.push({ ok: true, text: `${r.short_name}: your signup for #${s.number} is withdrawn.` }); }
@@ -1974,12 +2013,16 @@ async function signupRoutes(request, env, db, url, path, user) {
           if (!f.get(`s_${r.id}`)) continue;
           const state = roundState(r);
           let num = String(f.get(`n_${r.id}`) || "").trim() || same;
+          const com = String(f.get(`c_${r.id}`) || ""), ans = String(f.get(`a_${r.id}`) || ""), q = seriesQuestion(r);
           try {
+            if (r.needs_pitcrew && pit && !(user.roles || []).includes(pit)) throw new Error("this series needs an active Pit Crew membership, and you don't have the Pit Crew role in Discord. Join or renew at goatlockerracing.org/pit-crew. If you just did, sign out and in again so the site sees it.");
+            if (!COMMIT[com]) throw new Error("say whether you'll race full time or part time.");
+            if (q && !q.options.includes(ans)) throw new Error(`answer the question: ${q.question}`);
             if (state === "keep") { if (!h.has(r.id)) h.set(r.id, await holds(db, r)); const mine = h.get(r.id).byCust.get(user.cust); num = mine && mine.mine ? mine.number : ""; }
             if (!num) throw new Error("pick a number.");
-            const res = await signUp(db, r, { cust: user.cust, discordId: user.id, name: user.driverName || user.name, number: num, by });
+            const res = await signUp(db, r, { cust: user.cust, discordId: user.id, name: user.driverName || user.name, number: num, by, commitment: com, answer: q ? ans : "" });
             msgs.push({ ok: true, text: `${r.short_name}: #${res.number} is ${res.changed ? "your number now" : "yours"}${res.status === "approved" ? "." : ", waiting for the Series Director's approval."}` });
-          } catch (e) { msgs.push({ text: `${r.short_name}: ${e.message}` }); vals.set(r.id, String(f.get(`n_${r.id}`) || "").trim()); }
+          } catch (e) { msgs.push({ text: `${r.short_name}: ${e.message}` }); vals.set(r.id, { num: String(f.get(`n_${r.id}`) || "").trim(), com, ans }); }
         }
         if (!msgs.length) msgs.push({ text: "Tick the series you want to sign up for." });
       }
@@ -1988,15 +2031,16 @@ async function signupRoutes(request, env, db, url, path, user) {
     for (const r of rounds) {
       const state = roundState(r), list = await listSignups(db, r.id);
       const hold = user && user.cust && state === "keep" ? (await holds(db, r)).byCust.get(user.cust) || null : null;
-      cards.push({ round: r, state, list, hold, mine: user && user.cust ? mineIn(list, user.cust) : null, ticked: vals.has(r.id), value: vals.get(r.id) || "" });
+      cards.push({ round: r, state, list, hold, mine: user && user.cust ? mineIn(list, user.cust) : null, ticked: vals.has(r.id), value: (vals.get(r.id) || {}).num || "", com: (vals.get(r.id) || {}).com || "", ans: (vals.get(r.id) || {}).ans || "" });
     }
-    return signupPage(user, cards, { msgs, same });
+    return signupPage(user, cards, { msgs, same, pit, mustRegister });
   }
   if ((m = path.match(/^\/([a-z0-9-]+)\/signups(\.csv)?$/))) {
-    const sr = await getSeries(db, m[1]);
+    let sr = await getSeries(db, m[1]);
     if (!sr) return null;
     if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/${sr.slug}/signups`, 302);
     if (!canEdit(user, sr)) return notFound("Only this series' Series Directors and Admins manage its signups. The entry list is on the Drivers tab.", user);
+    await autoCloseSignups(db);
     let round = await currentRound(db, sr.id), msg = "";
     if (m[2]) return new Response(entryCsv(round ? await listSignups(db, round.id) : []), { headers: {
       "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${sr.slug}-entry-list.csv"`, "cache-control": "no-store" } });
@@ -2013,21 +2057,43 @@ async function signupRoutes(request, env, db, url, path, user) {
           if (r.created || (up && round && up.name === round.name)) await setUpcomingSeason(db, sr.id, r.name).catch(() => {});
           await log(`${r.created ? "Signups opened" : "Signup dates changed"} for ${r.name}: keep-your-number from ${day(r.keep)}, open to everyone from ${day(r.open)}`);
           msg = r.created ? `Opened signups for ${r.name}.` : "Saved.";
+        } else if (a === "question") {
+          const q = cleanQuestion(f.get("question"), f.get("options"));
+          await setSeriesQuestion(db, sr.id, q);
+          await log(q.question ? `Signup question set: ${q.question} (${q.options.length} answers)` : "Signup question removed");
+          sr = await getSeries(db, sr.slug);
+          msg = q.question ? "Saved the question." : "Saved: no question is asked.";
         } else if (!round) throw new Error("Open signups first.");
         else if (a === "close" || a === "reopen") { await closeRound(db, round.id, a === "close"); await log(`Signups ${a === "close" ? "closed" : "reopened"} for ${round.name}`); msg = a === "close" ? "Closed signups." : "Reopened signups."; }
         else if (a === "approve" || a === "decline") {
           const s = await decide(db, sr.id, id, a === "approve", f.get("reason"), by);
           await log(a === "approve" ? `Signup approved: ${s.name} #${s.number} (${round.name})` : `Signup declined: ${s.name} #${s.number} (${round.name}): ${String(f.get("reason")).trim()}`);
-          msg = a === "approve" ? `Approved ${s.name}, #${s.number}.` : `Declined ${s.name}. #${s.number} is free.`;
-        } else if (a === "release") { const s = await release(db, sr.id, id, by); await log(`Number released: #${s.number}, ${s.name} (${round.name})`); msg = `Released #${s.number}. ${s.name} is off the entry list.`; }
+          // the series' Discord role follows the decision: given on approval, taken off on a decline
+          await wantRole(db, id, a === "approve" ? "give" : "take");
+          msg = (a === "approve" ? `Approved ${s.name}, #${s.number}.` : `Declined ${s.name}. #${s.number} is free.`) + await roleReport(db, by, sr, s, await applySeriesRole(env, db, id, { manual: true }));
+        } else if (a === "release") {
+          const s = await release(db, sr.id, id, by); await log(`Number released: #${s.number}, ${s.name} (${round.name})`);
+          await wantRole(db, id, "take");
+          msg = `Released #${s.number}. ${s.name} is off the entry list.` + await roleReport(db, by, sr, s, await applySeriesRole(env, db, id, { manual: true }));
+        } else if (a === "role") {
+          const s = (await listSignups(db, round.id)).find(x => x.id === id);
+          if (!s || !s.role_want) throw new Error("There's no Discord role waiting for that signup.");
+          const rr = await applySeriesRole(env, db, id, { manual: true }), told = await roleReport(db, by, sr, s, rr);
+          msg = rr.ok ? (rr.want === "give" ? `Given: ${s.name} has the ${sr.short_name} role in Discord.` : `Taken off: ${s.name} no longer has the ${sr.short_name} role in Discord.`) : told.trim();
+        }
         else if (a === "number") { const s = await changeNumber(db, sr.id, id, f.get("number"), by); await log(`Car number changed: ${s.name} #${s.number} → #${s.to} (${round.name})`); msg = `Changed ${s.name} to #${s.to}.`; }
         else if (a === "add") {
           const cust = Number(f.get("cust")) || 0, known = cust ? await getDriver(db, cust) : null, name = String(f.get("name") || "").trim() || (known && known.name) || "";
           if (!cust) throw new Error("Enter the driver's iRacing ID.");
           if (!name) throw new Error("Enter the driver's name: the site doesn't know that iRacing ID yet.");
-          const r = await signUp(db, round, { cust, name, number: f.get("number"), by, director: true });
+          const com = COMMIT[String(f.get("commitment") || "")] ? String(f.get("commitment")) : "", sq = seriesQuestion(sr), ans = sq && sq.options.includes(String(f.get("answer") || "")) ? String(f.get("answer")) : "";
+          const r = await signUp(db, round, { cust, name, number: f.get("number"), by, director: true, commitment: com, answer: ans });
           await log(`${r.changed ? `Car number changed: ${name} #${r.was} → #${r.number}` : `Driver signed up by a Series Director or Admin: ${name} #${r.number}`} (${round.name})`);
-          msg = `Added ${name}, #${r.number}.`;
+          // approved at once, so the series' Discord role is given now (unless they have it from this signup already)
+          const row = (await listSignups(db, round.id)).find(x => x.id === r.id);
+          let told = "";
+          if (row && !(row.role_want === "give" && row.role_ok)) { await wantRole(db, row.id, "give"); told = await roleReport(db, by, sr, { name }, await applySeriesRole(env, db, row.id, { manual: true })); }
+          msg = `Added ${name}, #${r.number}.` + told;
         }
       } catch (e) { msg = e.message; }
       round = await currentRound(db, sr.id);
@@ -2095,6 +2161,8 @@ const site = {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(processQueue(env.DB, 15, env));       // retry Discord posts that are waiting
     ctx.waitUntil(retryPendingRoles(env, env.DB).catch(e => console.error(e)));       // and registered drivers still waiting for their Discord role
+    ctx.waitUntil(retrySeriesRoles(env, env.DB).catch(e => console.error(e)));        // and series roles still waiting on Discord
+    ctx.waitUntil(autoCloseSignups(env.DB).catch(e => console.error(e)));             // and signups whose season is over
   },
 
   async fetch(request, env, ctx) {
@@ -2473,6 +2541,8 @@ const site = {
             await logChange(db, { by, kind: "account", summary: !cust ? `${user.name} said they don't race` : isNew ? `${user.name} joined as a new driver: ${dn} (${cust})` : `${user.name} linked to driver ${dn}` });
           }
           await saveRegistration(db, { discordId: user.id, cust: user.cust || 0, ...clean });
+          // a director may have approved this driver for a series before the site knew their Discord account
+          if (user.cust) for (const rr of await giveWaitingRoles(env, db, user.cust)) if (!rr.none) await logChange(db, { by, kind: "signup", summary: rr.ok ? `Discord role given to ${user.name} (${rr.series})` : `Couldn't give ${user.name}'s Discord role (${rr.series}): ${rr.error}` });
           if (had) return view("Saved.");
           await logChange(db, { by, kind: "account", summary: user.cust ? `${user.name} registered as a driver: ${clean.name} (iRacing ID ${user.cust})` : `${user.name} registered: ${clean.name}, doesn't race` });
           return view(await roles(true));

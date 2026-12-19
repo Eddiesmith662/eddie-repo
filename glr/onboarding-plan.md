@@ -2,8 +2,9 @@
 
 Written Dec 18, 2026, and approved by Eddie that day.
 
-**Where it stands:** step 1 (the bot, its settings, each series' Discord role) is live. Step 2 (the Register page) is
-built, with registration switched off until Eddie opens it on Settings. Steps 3 and 4 are not started.
+**Where it stands:** step 1 (the bot, its settings, each series' Discord role) is live. Step 2 (registering on the first sign-in)
+is live, with registration switched off until Eddie opens it on Settings. Step 3 (series signups) is built. Step 4 is
+not started.
 
 ## The idea
 

@@ -140,6 +140,14 @@ const ADDED = [
   ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
   // reusing a league ID (Nov 2026): a series set aside as a past series, the league it had and until when; and a
   // series that took over a league ID another series had before
+  // series signups, step 3 of driver onboarding (Dec 2026, signups.js): full or part time, the answer to the series'
+  // own question, and the series' Discord role (role_want 'give' or 'take', role_ok once Discord has done it)
+  ["signups", "commitment", "TEXT NOT NULL DEFAULT ''"], ["signups", "answer", "TEXT NOT NULL DEFAULT ''"],
+  ["signups", "role_want", "TEXT NOT NULL DEFAULT ''"], ["signups", "role_ok", "INTEGER NOT NULL DEFAULT 0"], ["signups", "role_error", "TEXT NOT NULL DEFAULT ''"],
+  ["signups", "role_retry", "INTEGER NOT NULL DEFAULT 0"], ["signups", "role_tries", "INTEGER NOT NULL DEFAULT 0"],
+  // a series' one extra signup question and its answers (one per line), set by its Series Director
+  ["series", "question", "TEXT NOT NULL DEFAULT ''"], ["series", "question_options", "TEXT NOT NULL DEFAULT ''"],
+  ["signup_rounds", "auto_closed_at", "TEXT"],          // when the site closed signups by itself (the season was over)
   ["discord_queue", "card_waits", "INTEGER"],          // times a standings post has waited its turn for a picture
   ["series", "past", "INTEGER NOT NULL DEFAULT 0"], ["series", "was_league", "INTEGER"], ["series", "retired_at", "TEXT"], ["series", "reused", "INTEGER NOT NULL DEFAULT 0"],
   ["series", "teams", "INTEGER NOT NULL DEFAULT 0"], ["series", "hook_teams", "TEXT NOT NULL DEFAULT ''"],   // team points (the Warrior series only): an admin turns it on, on Edit series
@@ -650,6 +658,11 @@ export async function moveSeason(db, seasonId, fromId, toId) {
 export async function setSeriesDiscord(db, id, { driverRole = "", needsPitCrew = false } = {}) {
   await ensureSchema(db);
   await db.prepare(`UPDATE series SET driver_role = ?, needs_pitcrew = ? WHERE id = ?`).bind(String(driverRole || ""), needsPitCrew ? 1 : 0, id).run();
+}
+// a series' one extra signup question: its text and its answers, one per line (empty text: no question)
+export async function setSeriesQuestion(db, id, { question = "", options = [] } = {}) {
+  await ensureSchema(db);
+  await db.prepare(`UPDATE series SET question = ?, question_options = ? WHERE id = ?`).bind(String(question || ""), options.join("\n"), id).run();
 }
 export async function setSeriesHidden(db, id, on) {
   await ensureSchema(db);

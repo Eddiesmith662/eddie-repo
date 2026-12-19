@@ -7,9 +7,33 @@
 // - Every signup waits for a director's approval. A waiting signup holds its number.
 // - A number is never freed by itself: only a decline, the driver withdrawing a waiting signup, or a director's release.
 // - The site can't set numbers in iRacing: directors copy them from the entry list (CSV).
-import { ensureSchema, easternToUtc } from "./db.js";
+//
+// Step 3 of driver onboarding (Eddie, Dec 18-19 2026; plan: glr/onboarding-plan.md):
+// - A signup says Full time (7 or more races) or Part time (3 or more), as the old Google form did.
+// - A series can ask one extra question with a list of answers, set by its Series Director (Sports Car: class and car).
+// - A series marked "Needs Pit Crew membership" refuses a driver who doesn't have the Pit Crew role in Discord.
+// - Approving a signup gives the driver the series' role in Discord; declining or releasing takes it off. Nothing else
+//   does: the site never takes roles away in a sweep, and drivers keep the role between seasons.
+// - A new season's signups stay closed until a director opens them. They close when the director closes them, or by
+//   themselves when the season is over: the last race on its schedule has official results.
+import { ensureSchema, easternToUtc, linkedAccount } from "./db.js";
+import { giveRole, takeRole } from "./bot.js";
 
 export const NUM_RE = /^\d{1,3}$/;
+// full or part time, as the league's registration form asked it
+export const COMMIT = { full: "Full time", part: "Part time" };
+export const COMMIT_HINT = { full: "7 or more races", part: "3 or more races" };
+// a series' extra question: { question, options } or null. The answers are kept one per line.
+export const seriesQuestion = sr => { const options = String((sr && sr.question_options) || "").split("\n").map(x => x.trim()).filter(Boolean);
+  return sr && sr.question && options.length ? { question: sr.question, options } : null; };
+// what a director typed for the question, cleaned: throws a message, or returns { question, options }
+export function cleanQuestion(question, optionsText) {
+  const q = String(question || "").trim().replace(/\s+/g, " ").slice(0, 120);
+  const options = [...new Set(String(optionsText || "").split(/\r?\n/).map(x => x.trim().replace(/\s+/g, " ").slice(0, 80)).filter(Boolean))].slice(0, 60);
+  if (!q) return { question: "", options: [] };
+  if (options.length < 2) throw new Error("Give the question at least two answers, one per line.");
+  return { question: q, options };
+}
 const ACTIVE = `status IN ('pending', 'approved')`;
 const nowIso = () => new Date().toISOString();
 
@@ -36,7 +60,7 @@ export async function currentRound(db, seriesId) {
 // every series' current round that isn't closed, for the Sign up page and the header link
 export async function liveRounds(db) {
   await ensureSchema(db);
-  return (await db.prepare(`SELECT r.*, sr.short_name, sr.slug, sr.hidden FROM signup_rounds r JOIN series sr ON sr.id = r.series_id
+  return (await db.prepare(`SELECT r.*, sr.short_name, sr.slug, sr.hidden, sr.question, sr.question_options, sr.needs_pitcrew, sr.driver_role FROM signup_rounds r JOIN series sr ON sr.id = r.series_id
     WHERE r.closed_at IS NULL AND r.id = (SELECT MAX(id) FROM signup_rounds x WHERE x.series_id = r.series_id) ORDER BY sr.short_name COLLATE NOCASE`).all()).results;
 }
 
@@ -101,7 +125,7 @@ const just = (e, number) => /UNIQUE/i.test(String(e && e.message)) ? new Error(`
 
 // Sign a driver up, or change the number of their waiting signup. director: an official doing it for them (any time
 // the round exists; approved at once). Returns { number, status, changed }.
-export async function signUp(db, round, { cust, discordId = null, name, number, by, director = false }, now = Date.now()) {
+export async function signUp(db, round, { cust, discordId = null, name, number, by, director = false, commitment = "", answer = "" }, now = Date.now()) {
   await ensureSchema(db);
   const state = roundState(round, now), num = cleanNumber(number);
   cust = Number(cust) || 0;
@@ -123,17 +147,19 @@ export async function signUp(db, round, { cust, discordId = null, name, number, 
   const at = new Date(now).toISOString();
   try {
     if (have) {
-      if (have.number === num && (!director || have.status === "approved")) return { number: num, status: have.status, changed: false };
+      const com = commitment || have.commitment, ans = answer || have.answer, same = have.number === num && com === have.commitment && ans === have.answer;
+      if (same && (!director || have.status === "approved")) return { id: have.id, number: num, status: have.status, changed: false };
       if (!director && have.status === "approved") throw new Error(`Your #${have.number} is approved. Ask the Series Director to change it.`);
-      await db.prepare(`UPDATE signups SET number = ?, status = ?, decided_at = ?, decided_by = ? WHERE id = ?`)
-        .bind(num, director ? "approved" : "pending", director ? at : null, director ? by : null, have.id).run();
-      return { number: num, status: director ? "approved" : "pending", changed: true, was: have.number };
+      await db.prepare(`UPDATE signups SET number = ?, commitment = ?, answer = ?, status = ?, decided_at = ?, decided_by = ? WHERE id = ?`)
+        .bind(num, com, ans, director ? "approved" : "pending", director ? at : null, director ? by : null, have.id).run();
+      return { id: have.id, number: num, status: director ? "approved" : "pending", changed: have.number !== num, was: have.number, wasStatus: have.status };
     }
-    await db.prepare(`INSERT INTO signups (round_id, series_id, cust_id, discord_id, name, number, status, kept, created_at, created_by, decided_at, decided_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(round.id, round.series_id, cust, discordId, String(name || cust).slice(0, 80), num,
-      director ? "approved" : "pending", state === "keep" ? 1 : 0, at, by, director ? at : null, director ? by : null).run();
+    await db.prepare(`INSERT INTO signups (round_id, series_id, cust_id, discord_id, name, number, status, kept, created_at, created_by, decided_at, decided_by, commitment, answer)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(round.id, round.series_id, cust, discordId, String(name || cust).slice(0, 80), num,
+      director ? "approved" : "pending", state === "keep" ? 1 : 0, at, by, director ? at : null, director ? by : null, commitment, answer).run();
   } catch (e) { throw just(e, num); }
-  return { number: num, status: director ? "approved" : "pending", changed: false };
+  const made = await db.prepare(`SELECT id FROM signups WHERE round_id = ? AND cust_id = ? AND ${ACTIVE}`).bind(round.id, cust).first();
+  return { id: made && made.id, number: num, status: director ? "approved" : "pending", changed: false };
 }
 
 // a driver takes back their own waiting signup (an approved one needs the director)
@@ -198,7 +224,7 @@ export async function raceFlags(db, round) {
 // the entry list as a CSV, for entering numbers in the iRacing league
 export function entryCsv(list) {
   const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
-  return "Number,Driver,iRacing ID,Status\r\n" + activeOf(list).map(x => [x.number, x.name, x.cust_id, x.status === "approved" ? "Approved" : "Waiting"].map(q).join(",")).join("\r\n") + "\r\n";
+  return "Number,Driver,iRacing ID,Status,Full or part time,Answer\r\n" + activeOf(list).map(x => [x.number, x.name, x.cust_id, x.status === "approved" ? "Approved" : "Waiting", COMMIT[x.commitment] || "", x.answer || ""].map(q).join(",")).join("\r\n") + "\r\n";
 }
 
 // a driver who hasn't raced in GLR yet: make their driver record so their account can be linked to it
@@ -210,4 +236,71 @@ export async function newDriver(db, cust, name) {
   if (await db.prepare(`SELECT 1 AS ok FROM drivers WHERE cust_id = ?`).bind(id).first()) return { cust: id, existed: true };
   await db.prepare(`INSERT INTO drivers (cust_id, name) VALUES (?, ?)`).bind(id, nm).run();
   return { cust: id, name: nm, existed: false };
+}
+
+/* ---------- the series' Discord role (step 3 of driver onboarding) ---------- */
+const MAX_TRIES = 20;          // tries by the timed job before a person has to press Try again
+
+// note what should happen to the driver's series role in Discord: "give" (approved) or "take" (declined, released)
+export async function wantRole(db, signupId, want) {
+  await db.prepare(`UPDATE signups SET role_want = ?, role_ok = 0, role_error = '', role_retry = 0, role_tries = 0 WHERE id = ?`).bind(want, signupId).run();
+}
+
+/*
+ * Do it: give or take the series' drivers' role for one signup. Only that one role is touched. Returns { ok } or
+ * { ok: false, error, retry } and records it on the signup. A series with no drivers' role set (Warrior) does nothing.
+ */
+export async function applySeriesRole(env, db, signupId, { manual = false } = {}) {
+  const s = await db.prepare(`SELECT g.*, sr.driver_role, sr.short_name FROM signups g JOIN series sr ON sr.id = g.series_id WHERE g.id = ?`).bind(signupId).first();
+  if (!s || !s.role_want) return { ok: true, none: true };
+  if (!s.driver_role) { await db.prepare(`UPDATE signups SET role_want = '' WHERE id = ?`).bind(signupId).run(); return { ok: true, none: true }; }
+  let out;
+  // a role waiting to come off isn't taken once the driver is approved again in the series
+  if (s.role_want === "take" && await db.prepare(`SELECT 1 AS x FROM signups WHERE series_id = ? AND cust_id = ? AND id > ? AND status = 'approved'`).bind(s.series_id, s.cust_id, s.id).first()) out = { ok: true };
+  else {
+    const acc = s.discord_id ? null : await linkedAccount(db, s.cust_id), discordId = s.discord_id || (acc && acc.discord_id);
+    if (!discordId) out = s.role_want === "take" ? { ok: true } : { ok: false, error: "They haven't signed in to GLR HUB yet, so the site doesn't know their Discord account. The role is given when they register.", retry: false };
+    else out = await (s.role_want === "give" ? giveRole : takeRole)(env, [s.driver_role], discordId, s.driver_role, s.role_want === "give" ? `Signup approved on GLR HUB: ${s.short_name}` : `Off the ${s.short_name} entry list on GLR HUB`);
+  }
+  await db.prepare(`UPDATE signups SET role_ok = ?, role_error = ?, role_retry = ?, role_tries = ? WHERE id = ?`)
+    .bind(out.ok ? 1 : 0, out.ok ? "" : out.error, out.ok || !out.retry ? 0 : 1, out.ok ? 0 : manual ? 1 : (s.role_tries || 0) + 1, signupId).run();
+  return { ...out, want: s.role_want, series: s.short_name };
+}
+
+// the timed job: series roles still waiting on Discord
+export async function retrySeriesRoles(env, db, limit = 10) {
+  await ensureSchema(db);
+  const rows = (await db.prepare(`SELECT id FROM signups WHERE role_want <> '' AND role_ok = 0 AND role_retry = 1 AND role_tries < ? ORDER BY id LIMIT ?`).bind(MAX_TRIES, limit).all()).results;
+  let done = 0;
+  for (const r of rows) if ((await applySeriesRole(env, db, r.id)).ok) done++;
+  return { tried: rows.length, done };
+}
+// someone just registered or said which driver they are: any approved signup of that driver that was waiting for a
+// Discord account gets its role now
+export async function giveWaitingRoles(env, db, cust) {
+  await ensureSchema(db);
+  const rows = (await db.prepare(`SELECT id FROM signups WHERE cust_id = ? AND status = 'approved' AND role_want = 'give' AND role_ok = 0`).bind(Number(cust) || 0).all()).results;
+  const out = [];
+  for (const r of rows) out.push(await applySeriesRole(env, db, r.id));
+  return out;
+}
+
+/*
+ * Close signups for seasons that are over: the last race on the season's schedule has official results (Eddie,
+ * Dec 18, 2026). The season's races are the series' schedule lines since signups started, without last season's own
+ * races. It happens once per season: if a director reopens signups afterwards, they stay open until the director
+ * closes them. A series with no schedule on the site is left to its director. Returns the rounds it closed.
+ */
+export async function closeFinishedRounds(db, now = Date.now()) {
+  await ensureSchema(db);
+  const rounds = (await db.prepare(`SELECT r.*, sr.short_name FROM signup_rounds r JOIN series sr ON sr.id = r.series_id WHERE r.closed_at IS NULL AND r.auto_closed_at IS NULL`).all()).results, closed = [];
+  for (const r of rounds) {
+    const last = await db.prepare(`SELECT s.starts_at, e.status FROM schedule s LEFT JOIN events e ON e.subsession_id = s.subsession_id
+        WHERE s.series_id = ?1 AND s.starts_at >= ?2 AND (e.season_id IS NULL OR ?3 IS NULL OR e.season_id <> ?3) ORDER BY s.starts_at DESC LIMIT 1`).bind(r.series_id, r.keep_at, r.from_season).first();
+    if (!last || last.status !== "official") continue;
+    const at = new Date(now).toISOString();
+    await db.prepare(`UPDATE signup_rounds SET closed_at = ?, auto_closed_at = ? WHERE id = ? AND closed_at IS NULL`).bind(at, at, r.id).run();
+    closed.push(r);
+  }
+  return closed;
 }
