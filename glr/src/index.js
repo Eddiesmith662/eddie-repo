@@ -86,7 +86,7 @@ const gap = (r, inClass) => {
 const day = t => { const d = new Date(t); return isNaN(d) ? esc(t) : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "America/New_York" }); };
 
 // what the header shows besides the usual links: set for each request before its page is made
-const NAV = { signup: false, register: false };
+const NAV = { signup: false, register: false, regOpen: false };
 const page = (title, body, { status = 200, user = null } = {}) => new Response(`<!doctype html><html lang="en"__THEME_MODE__><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title>__THEME_FONTS__<style>
 :root{__THEME_VARS__}
@@ -150,7 +150,7 @@ label.up{margin:0 0 0 10px;display:inline;color:var(--link);font-size:13px;curso
 input.search{width:100%;max-width:360px;margin:0 0 12px;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit}
 __THEME_CSS__</style></head><body><header><a class="brand" href="${BASE}/">__THEME_BRAND__</a>__THEME_SWITCH__<div class="me"><a href="${BASE}/">Series List</a><a href="${BASE}/schedule">Schedule</a><a href="${BASE}/drivers">Drivers</a>${NAV.register ? `<a href="${BASE}/register">Register</a>` : ""}${NAV.signup ? `<a href="${BASE}/signup">Sign up</a>` : ""}${user
   ? `${user.cust ? `<a href="${BASE}/me">My races</a>` : ""}<a href="${BASE}/protests">Protests</a>${user.producer || usesRaceControl(user) ? `<a href="${BASE}/downloads">Downloads</a>` : ""}${user.official ? `<a href="${BASE}/history">History</a>${user.admin ? `<a href="${BASE}/accounts">Accounts</a>` : ""}${user.overlord ? `<a href="${BASE}/keys">Overlay keys</a><a href="${BASE}/settings">Settings</a>` : ""}<a href="${BASE}/upload">Upload results</a>` : ""}<span class="tag">${esc(user.name)}</span><form method="post" action="${BASE}/logout"><button class="link">Sign out</button></form>`
-  : `<a href="${BASE}/login">Sign in</a>`}</div></header><main>${body}</main>${user && user.help && title !== "Help" ? helpWidget(user) : ""}</body></html>`,
+  : `<a href="${BASE}/login">${NAV.regOpen ? "Sign in / Register" : "Sign in"}</a>`}</div></header><main>${body}</main>${user && user.help && title !== "Help" ? helpWidget(user) : ""}</body></html>`,
   { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 
 // a hidden series is off the public lists (home, all-series Schedule and Drivers, Sign up) but works by its own link;
@@ -1527,7 +1527,7 @@ function driverRolesHtml(roles) {
   <h2 id="registration">Driver registration</h2>
   ${roles.regMsg ? `<div class="msg ${/^Saved/.test(roles.regMsg) ? "ok" : "bad"}">${esc(roles.regMsg)}</div>` : ""}
   <form method="post" action="#registration"><input type="hidden" name="action" value="registration">
-  <label class="chk"><input type="checkbox" name="registration_open"${roles.open ? " checked" : ""}> <span><b>Registration is open:</b> drivers can register at <a href="${BASE}/register">glrhub.app/register</a>, Register shows in the menu, and finishing it gives the Verified role and takes off Unverified. While this is off, only you can use that page, to try it.</span></label>
+  <label class="chk"><input type="checkbox" name="registration_open"${roles.open ? " checked" : ""}> <span><b>Registration is open:</b> the first time someone signs in they land on the Register page (<a href="${BASE}/register">glrhub.app/register</a>), and finishing it gives the Verified role and takes off Unverified. The menu's Sign in link reads "Sign in / Register", and people who are signed in but haven't registered get a Register link. While this is off, only you can use that page, to try it, and a first sign-in asks the old "Which driver are you?" question.</span></label>
   <p><button class="btn">Save registration settings</button> <span class="tag">${roles.count || 0} registered so far${roles.count ? ` · <a href="${BASE}/registrations">Registrations</a>` : ""}</span></p></form>
   <form method="post" action="#roles"><input type="hidden" name="action" value="bot_test"><p><button class="btn ghost">Test the bot</button> <span class="tag">${roles.bot ? "Asks Discord what the bot can do. Changes nothing." : "<b>Not set up yet:</b> the bot's password isn't in Cloudflare (the DISCORD_BOT_TOKEN secret)."}</span></p></form>
   ${botReport(roles.report)}`;
@@ -2139,8 +2139,10 @@ const site = {
       let user = await currentUser(request, env);
       // "Sign up" in the header while any series is taking season signups (pages only, not the API or widgets)
       NAV.signup = !/\/(api|widget)\//.test(path) && (await liveRounds(db)).some(r => shown({ hidden: r.hidden, id: r.series_id }, user));
-      // Register in the menu: while registration is open, for anyone who hasn't registered yet
-      NAV.register = !/\/(api|widget)\//.test(path) && await getSetting(db, "registration_open") === "1" && !(user && await getRegistration(db, user.id));
+      // Register in the menu: while registration is open, for someone signed in who hasn't registered yet
+      // (a visitor has one link, "Sign in / Register": signing in the first time leads to the Register page. Eddie, Dec 19, 2026)
+      NAV.regOpen = !/\/(api|widget)\//.test(path) && await getSetting(db, "registration_open") === "1";
+      NAV.register = NAV.regOpen && !!user && !await getRegistration(db, user.id);
       const hiddenIds = path === `${BASE}/api/schedule` ? new Set((await listSeries(db)).filter(x => x.hidden).map(x => x.id)) : new Set();
       // the Help chat: directors, race control and admins, once the API key is in Cloudflare and an admin hasn't switched it off
       if (user && (user.official || user.steward) && env.ANTHROPIC_API_KEY && await getSetting(db, "help_off") !== "1") user.help = true;

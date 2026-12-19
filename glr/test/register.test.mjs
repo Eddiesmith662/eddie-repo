@@ -53,6 +53,7 @@ test("registration is closed until the Overlord opens it; until then the first s
   let page = await s.page("/register");
   assert.match(plain(page.html), /Registration on GLR HUB isn't open yet\./);
   assert.doesNotMatch(page.html, /href="\/register"|<form/);
+  assert.match(page.html, /<a href="\/login">Sign in<\/a>/);            // while it's closed the link just says Sign in
   // a first sign-in still lands on "Which driver are you?", which still works, and a post to Register does nothing
   assert.match(await where(s, NEW), /^\/me\/driver\?first=1/);
   assert.match(plain((await s.page("/me/driver?first=1&back=/")).html), /Which driver are you\?/);
@@ -69,8 +70,11 @@ test("registration is closed until the Overlord opens it; until then the first s
   assert.match(plain((await bare.post("/settings", { action: "registration", registration_open: "on" })).html), /Save the Verified role first/);
   assert.match(plain((await s.post("/settings", { action: "registration", registration_open: "on" })).html), /Saved\. Registration is open\./);
   assert.match(plain((await s.page("/history")).html), /Driver registration opened/);
+  // a visitor has one link, and it now says what it's for; Register is in the menu only for someone signed in
   s.cookie = "";
-  assert.match((await s.page("/")).html, /<a href="\/register">Register<\/a>/);
+  const home = (await s.page("/")).html;
+  assert.match(home, /<a href="\/login">Sign in \/ Register<\/a>/);
+  assert.doesNotMatch(home, /<a href="\/register">/);
   assert.match(plain((await s.page("/register")).html), /Sign in with the Discord account you use in the GLR server/);
 });
 
