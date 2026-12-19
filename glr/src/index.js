@@ -610,40 +610,55 @@ function myRacesPage(user, d, { protests = [], decisions = [] } = {}) {
 /* ---------- driver registration (register.js): the Register page and the Admins' list ---------- */
 // the Discord role line on a registration: given, or why not yet
 const regRole = r => r.roles_at ? `<span class="st good">Given</span> ${day(r.roles_at)}` : `<span class="st bad">Not yet</span> ${esc(r.roles_error || "Waiting.")}`;
-function registerPage(user, { open = false, reg = null, v = {}, msg = "", signups = false, verifiedSet = false } = {}) {
-  let body = `<h1>Driver registration</h1><p class="sub">Register once to race in GLR. It gives you the Verified role in the GLR Discord.</p>`;
+function registerPage(user, { open = false, reg = null, v = {}, msg = "", signups = false, verifiedSet = false, q = "", found = [], claims = [], back = "", first = false, change = false } = {}) {
+  let body = `<h1>Register</h1><p class="sub">Tell GLR HUB who you are, once. It gives you the Verified role in the GLR Discord.</p>`;
   if (msg) body += `<div class="msg ${/^(You're registered|Saved|The Verified role)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
-  if (!open && !(user && user.overlord)) return page("Driver registration", body + `<p class="hint">Registration on GLR HUB isn't open yet. Until it is, register the way the GLR Discord's onboarding channel says.</p>`, { user });
-  if (!open) body += `<p class="tag" style="white-space:normal"><b>Not open to drivers yet.</b> Only you (the Overlord) can use this page, to try it. Open it on <a href="${BASE}/settings#roles">Settings</a>.</p>`;
-  if (!user) return page("Driver registration", body + `<p>Sign in with the Discord account you use in the GLR server. That's how the site knows who to give the role to.</p>
+  if (!open && !(user && user.overlord)) return page("Register", body + `<p class="hint">Registration on GLR HUB isn't open yet. Until it is, register the way the GLR Discord's onboarding channel says.</p>`, { user });
+  if (!open) body += `<p class="tag" style="white-space:normal"><b>Not open to everyone yet.</b> Only you (the Overlord) can use this page, to try it. Open it on <a href="${BASE}/settings#registration">Settings</a>.</p>`;
+  if (!user) return page("Register", body + `<p>Sign in with the Discord account you use in the GLR server. That's how the site knows who to give the role to.</p>
     <p><a class="btn" style="text-decoration:none;display:inline-block" href="${BASE}/login?back=${encodeURIComponent(BASE + "/register")}">Sign in with Discord</a></p>`, { user });
-  if (reg) body += `<div class="rules"><p><b>You're registered</b> as ${esc(reg.name)}${user.cust ? `, iRacing ID ${user.cust}` : ""}, since ${day(reg.created_at)}.</p>
+  const linked = !!(user.cust || user.noDriver), choosing = change || !linked, onward = back && back !== `${BASE}/register` && back !== "/";
+  const me = user.cust ? `${driverLink(user.cust, user.driverName || user.cust)}, iRacing ID ${user.cust}` : "someone who doesn't race";
+  if (reg) body += `<div class="rules"><p><b>You're registered</b> as ${esc(reg.name)} (${me}), since ${day(reg.created_at)}.</p>
     <p><b>Verified role in Discord:</b> ${regRole(reg)}</p>
-    ${reg.roles_at ? "" : `<form method="post"><input type="hidden" name="action" value="roles"><p><button class="btn">Try again</button> <span class="tag">If you've only just joined the GLR Discord server, press this once you're in.</span></p></form>`}
-    <p><b>Next:</b> ${signups ? `<a href="${BASE}/signup">sign up for your series</a> and pick your car number.` : "series signups aren't open right now. When a Series Director opens them, Sign up appears in the menu at the top."}</p></div>`;
+    ${reg.roles_at ? "" : `<form method="post"><input type="hidden" name="action" value="roles"><input type="hidden" name="back" value="${esc(back)}"><p><button class="btn">Try again</button> <span class="tag">If you've only just joined the GLR Discord server, press this once you're in.</span></p></form>`}
+    ${user.cust ? `<p><b>Next:</b> ${signups ? `<a href="${BASE}/signup">sign up for your series</a> and pick your car number.` : "series signups aren't open right now. When a Series Director opens them, Sign up appears in the menu at the top."}</p>` : ""}
+    ${onward ? `<p><a class="btn ghost" style="text-decoration:none;display:inline-block" href="${esc(back)}">Continue</a></p>` : ""}</div>`;
+  for (const c of claims) body += `<div class="msg">Waiting for an Admin: you said you're ${esc(c.driver || c.cust_id)}, who is linked to another Discord account. An Admin will sort it out; you're not registered as that driver until then.</div>`;
   const mil = v.military != null ? v.military : reg ? (reg.military ? "yes" : "no") : "", branch = v.branch != null ? v.branch : reg ? reg.branch : "";
-  body += `<h2>${reg ? "Change your registration" : "Register"}</h2><form method="post"><input type="hidden" name="action" value="register">
-    <label for="rn">Name</label><input type="text" id="rn" name="name" value="${esc(v.name != null ? v.name : reg ? reg.name : user.driverName || "")}" maxlength="60" required>
-    ${user.cust ? `<p class="stw"><b>iRacing driver:</b> ${driverLink(user.cust, user.driverName || user.cust)}, iRacing ID ${user.cust}. <a href="${BASE}/me/driver?back=${BASE}/register">Not you?</a></p>`
-      : `<label for="rc">iRacing Customer ID number</label><input type="text" id="rc" name="cust" value="${esc(v.cust || "")}" maxlength="8" inputmode="numeric" required style="max-width:200px">
-    <p class="tag">The number on your iRacing profile (My Account). It's how the series find you for league invites.</p>`}
+  const who = v.who || (choosing ? (found.length === 1 && !found[0].taken ? `cust:${found[0].cust_id}` : user.noDriver ? "none" : "") : "keep");
+  const hid = `<input type="hidden" name="back" value="${esc(back)}">${change ? '<input type="hidden" name="change" value="1">' : ""}`;
+  body += `<h2>${reg ? "Change your registration" : first ? "One page, only this once" : "Register"}</h2>`;
+  // who they are: the three choices, or the answer the site already has
+  if (choosing) body += `<form method="get" class="dec">${hid}${first ? '<input type="hidden" name="first" value="1">' : ""}<label for="q">Raced in GLR before? Search for your name in iRacing</label>
+    <input type="text" id="q" name="q" value="${esc(q)}" maxlength="60" autocomplete="off" class="search"> <button class="btn ghost">Search</button></form>`;
+  body += `<form method="post"><input type="hidden" name="action" value="register">${hid}<input type="hidden" name="q" value="${esc(q)}">`;
+  if (choosing) body += `<fieldset><legend>Who are you?</legend>
+      ${found.map(d => `<label class="chk"><input type="radio" name="who" value="cust:${d.cust_id}"${who === `cust:${d.cust_id}` ? " checked" : ""} required> <span><b>${esc(d.name)}</b> <span class="tag">iRacing ID ${d.cust_id}${d.also ? ` · raced as ${esc(d.also)}` : ""}${d.cust_id === user.cust ? " · you, now" : d.taken ? " · already linked to another account: goes to an Admin" : ""}</span></span></label>`).join("")}
+      ${q && !found.length ? `<p class="hint">No driver by that name has raced here. Try your last name or your iRacing ID above, or pick "I'm new to GLR".</p>` : ""}
+      <label class="chk"><input type="radio" name="who" value="new"${who === "new" ? " checked" : ""} required> <span><b>I'm new to GLR</b> <span class="tag">I haven't raced here yet</span></span></label>
+      <label for="rc" style="margin-left:26px">My iRacing Customer ID number</label><input type="text" id="rc" name="new_cust" value="${esc(v.new_cust || "")}" maxlength="8" inputmode="numeric" style="max-width:200px;margin-left:26px">
+      <p class="tag" style="margin-left:26px">The number on your iRacing profile (My Account). It's how the series find you for league invites.</p>
+      <label class="chk"><input type="radio" name="who" value="none"${who === "none" ? " checked" : ""} required> <span><b>I don't race</b> <span class="tag">steward, broadcaster, staff, or here to watch</span></span></label></fieldset>`;
+  else body += `<p class="stw"><b>You are:</b> ${me}. <a href="${BASE}/register?change=1${back ? `&amp;back=${encodeURIComponent(back)}` : ""}">Not you?</a></p>`;
+  body += `<label for="rn">Your name</label><input type="text" id="rn" name="name" value="${esc(v.name != null ? v.name : reg ? reg.name : user.driverName || user.name || "")}" maxlength="60" required>
     <fieldset><legend>Are you an active or retired member of the military, or a first responder?</legend>
       <label class="chk"><input type="radio" name="military" value="yes"${mil === "yes" ? " checked" : ""} required> Yes</label>
       <label class="chk"><input type="radio" name="military" value="no"${mil === "no" ? " checked" : ""}> No</label>
       <label for="rb">If yes: which branch did you serve in, or are you serving in?</label>
       <select id="rb" name="branch"><option value="">Choose</option>${BRANCHES.map(b => `<option${b === branch ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>
       <p class="tag" style="white-space:normal">Only you and the league's Admins can see this answer. It doesn't give any role by itself: the GLR Warrior role is given by hand.</p></fieldset>
-    <p><button class="btn">${reg ? "Save changes" : "Register"}</button></p>${verifiedSet || reg ? "" : `<p class="tag">The Verified role isn't set on the site yet, so registering won't give a role until it is.</p>`}</form>`;
-  return page("Driver registration", body, { user });
+    <p><button class="btn">${reg ? "Save changes" : "Register"}</button>${first && !reg ? ` <a class="tag" style="margin-left:12px" href="${esc(back || BASE + "/")}">Ask me later</a>` : ""}</p>${verifiedSet || reg ? "" : `<p class="tag">The Verified role isn't set on the site yet, so registering won't give a role until it is.</p>`}</form>`;
+  return page("Register", body, { user });
 }
 function registrationsPage(user, list, msg = "") {
   const yes = list.filter(r => r.military).length, waiting = list.filter(r => !r.roles_at).length;
-  let body = `<h1>Registrations</h1><p class="sub">Every driver who has registered on GLR HUB. Only Admins see this page; the military or first responder answer is private.</p>`;
+  let body = `<h1>Registrations</h1><p class="sub">Everyone who has registered on GLR HUB, drivers and people who don't race. Only Admins see this page; the military or first responder answer is private.</p>`;
   if (msg) body += `<div class="msg ${/^(Given|The Verified role)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
   body += `<p class="tag" style="white-space:normal">${list.length} registered · ${yes} said yes to military or first responder (the GLR Warrior role is given by hand in Discord) · ${waiting} still waiting for the Verified role.</p>`;
   body += list.length ? `<div class="wrap"><table><tr><th>Registered</th><th>Discord</th><th>Name</th><th>Driver</th><th>Military or first responder</th><th>Verified role in Discord</th></tr>` + list.map(r => `<tr>
       <td>${day(r.created_at)}</td><td>${esc(r.discord_name || "")}<br><span class="tag">${esc(r.discord_id)}</span></td><td>${esc(r.name)}</td>
-      <td>${driverLink(r.cust_id, r.driver_name || r.cust_id)}<br><span class="tag">iRacing ID ${r.cust_id}</span></td>
+      <td>${r.cust_id ? `${driverLink(r.cust_id, r.driver_name || r.cust_id)}<br><span class="tag">iRacing ID ${r.cust_id}</span>` : `<span class="tag">Doesn't race</span>`}</td>
       <td>${r.military ? `<b>Yes</b>${r.branch ? ` · ${esc(r.branch)}` : ""}` : "No"}</td>
       <td style="white-space:normal">${regRole(r)}${r.roles_at ? "" : `<form method="post" style="display:inline"><input type="hidden" name="action" value="roles"><input type="hidden" name="id" value="${esc(r.discord_id)}"> <button class="link">Try again</button></form>`}</td></tr>`).join("") + `</table></div>`
     : `<p class="hint">Nobody has registered yet.</p>`;
@@ -2412,37 +2427,52 @@ const site = {
         return downloadsPage(user, await latestRelease(db));
       }
       if (path === `${BASE}/register`) {
-        // driver registration: once per person; finishing it gives the Verified role in Discord (register.js)
+        // Register (register.js): who you are, once. It took over "Which driver are you?" (Dec 19, 2026): a driver who
+        // has raced picks themself, a new driver types their iRacing ID, and someone who doesn't race says so. All
+        // three are registered and get the Verified role in Discord.
         const open = await getSetting(db, "registration_open") === "1", by = user ? `discord:${user.id}:${user.name}` : "";
-        const view = async (msg = "", v = {}) => registerPage(user, { open, reg: user ? await getRegistration(db, user.id) : null, v, msg, signups: NAV.signup, verifiedSet: !!await getSetting(db, "verified_role") });
-        if (request.method !== "POST" || !user || (!open && !user.overlord)) return view();
+        const safe = b => /^\/(?!\/)/.test(String(b || "")) ? String(b) : "";
+        const f = request.method === "POST" && user ? await request.formData() : null;
+        const back = safe(f ? f.get("back") : url.searchParams.get("back")), change = !!(f ? f.get("change") : url.searchParams.get("change")), first = url.searchParams.has("first");
+        const view = async (msg = "", v = {}) => {
+          const claims = user ? await listClaims(db, { discordId: user.id }) : [], choosing = user && (change || !(user.cust || user.noDriver));
+          const q = !choosing ? "" : url.searchParams.has("q") ? url.searchParams.get("q") : v.q != null ? v.q : claims.length ? "" : normName(user.driverName || user.name);
+          let found = q ? await searchDrivers(db, q) : [];
+          if (!found.length && q && /^\d+$/.test(q.trim())) { const d = await getDriver(db, Number(q)); if (d) found = [{ cust_id: d.cust_id, name: d.name, also: "", taken: !!await linkedAccount(db, d.cust_id) }]; }
+          return registerPage(user, { open, reg: user ? await getRegistration(db, user.id) : null, v, msg, signups: NAV.signup, verifiedSet: !!await getSetting(db, "verified_role"), q, found, claims, back, first, change });
+        };
+        if (!f || (!open && !user.overlord)) return view();
         if (!sameOrigin(request, url)) return notFound("Register from the Register page.", user);
-        const f = await request.formData();
         // the roles step, run again for someone already registered
-        const roles = async first => {
+        const roles = async firstTime => {
           const r = await grantVerified(env, db, user.id, { manual: true });
           await logChange(db, { by, kind: "account", summary: r.ok ? `Verified role given in Discord to ${user.name}` : `Couldn't give ${user.name} the Verified role in Discord: ${r.error}` });
-          return r.ok ? (first ? "You're registered. The Verified role is yours in the GLR Discord." : "The Verified role is yours in the GLR Discord.")
-            : `${first ? "You're registered, but the Discord role hasn't been given yet" : "Not yet"}: ${r.error}${r.retry ? " The site will keep trying." : ""}`;
+          return r.ok ? (firstTime ? "You're registered. The Verified role is yours in the GLR Discord." : "The Verified role is yours in the GLR Discord.")
+            : `${firstTime ? "You're registered, but the Discord role hasn't been given yet" : "Not yet"}: ${r.error}${r.retry ? " The site will keep trying." : ""}`;
         };
         if (f.get("action") === "roles") return view(await getRegistration(db, user.id) ? await roles(false) : "Register first.");
-        const v = { name: String(f.get("name") || ""), cust: String(f.get("cust") || "").trim(), military: String(f.get("military") || ""), branch: String(f.get("branch") || "") };
+        const linked = !!(user.cust || user.noDriver);
+        const v = { who: String(f.get("who") || (linked && !change ? "keep" : "")), name: String(f.get("name") || ""), new_cust: String(f.get("new_cust") || "").trim(), military: String(f.get("military") || ""), branch: String(f.get("branch") || ""), q: String(f.get("q") || "") };
         try {
           const clean = cleanRegistration(v), had = await getRegistration(db, user.id);
-          // which driver they are: the one they're linked to already, else the iRacing ID they typed (a driver who
-          // hasn't raced in GLR yet gets a driver record made, as on the Sign up page)
-          if (!user.cust) {
-            const d = await newDriver(db, v.cust, clean.name), link = await linkDriver(db, user.id, user.name, d.cust);
+          if (v.who === "keep" && !linked) v.who = "";
+          if (!v.who) throw new Error("Say who you are: pick yourself from the list, or \"I'm new to GLR\", or \"I don't race\".");
+          if (v.who !== "keep") {
+            // which driver they are, as the old "Which driver are you?" page did it: a driver someone else holds isn't
+            // moved, it becomes a dispute for an Admin, and this person isn't registered as them
+            const made = v.who === "new" ? await newDriver(db, v.new_cust, clean.name) : null, isNew = !!made && !made.existed;
+            const cust = v.who === "none" ? 0 : made ? made.cust : Number(v.who.replace(/^cust:/, "")) || -1;
+            const link = await linkDriver(db, user.id, user.name, cust), dn = cust ? (await getDriver(db, cust) || {}).name || String(cust) : "";
             if (link.claim) {
-              await logChange(db, { by, kind: "account", summary: `${user.name} tried to register as iRacing ID ${d.cust}, which is linked to ${link.holder}: waiting for an Admin` });
-              throw new Error("That iRacing ID is already linked to another Discord account, so an Admin will check it. You're not registered yet: come back here once they've sorted it out.");
+              await logChange(db, { by, kind: "account", summary: `${user.name} says they're ${dn}, who is linked to ${link.holder}: waiting for an Admin` });
+              throw new Error(`${dn} is already linked to another Discord account, so an Admin will check it. ${had ? "Your registration stays as it was until then." : "You're not registered yet: come back here once they've sorted it out, or pick another choice."}`);
             }
-            user.cust = d.cust; user.driverName = d.existed ? (await getDriver(db, d.cust) || {}).name || clean.name : clean.name; user.noDriver = false;
-            await logChange(db, { by, kind: "account", summary: d.existed ? `${user.name} linked to driver ${user.driverName}` : `${user.name} joined as a new driver: ${clean.name} (${d.cust})` });
+            user.cust = cust || null; user.driverName = dn; user.noDriver = !cust;
+            await logChange(db, { by, kind: "account", summary: !cust ? `${user.name} said they don't race` : isNew ? `${user.name} joined as a new driver: ${dn} (${cust})` : `${user.name} linked to driver ${dn}` });
           }
-          await saveRegistration(db, { discordId: user.id, cust: user.cust, ...clean });
+          await saveRegistration(db, { discordId: user.id, cust: user.cust || 0, ...clean });
           if (had) return view("Saved.");
-          await logChange(db, { by, kind: "account", summary: `${user.name} registered as a driver: ${clean.name} (iRacing ID ${user.cust})` });
+          await logChange(db, { by, kind: "account", summary: user.cust ? `${user.name} registered as a driver: ${clean.name} (iRacing ID ${user.cust})` : `${user.name} registered: ${clean.name}, doesn't race` });
           return view(await roles(true));
         } catch (e) { return view(e.message, v); }
       }
@@ -2464,6 +2494,13 @@ const site = {
         // which driver are you? Asked once after signing in; open any time from My races or Protests ("Not you?")
         const back0 = url.searchParams.get("back") || "/";
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${encodeURIComponent(`${BASE}/me/driver?back=${encodeURIComponent(back0)}`)}`, 302);
+        // once registration is open, this question is part of the Register page (Dec 19, 2026)
+        if (request.method !== "POST" && await getSetting(db, "registration_open") === "1") {
+          const to = new URLSearchParams({ change: "1", back: back0 });
+          if (url.searchParams.has("first")) to.set("first", "1");
+          if (url.searchParams.has("q")) to.set("q", url.searchParams.get("q"));
+          return Response.redirect(`${url.origin}${BASE}/register?${to}`, 302);
+        }
         let msg = "", back = back0;
         if (request.method === "POST" && sameOrigin(request, url)) {
           const f = await request.formData(), cust = Number(f.get("cust")) || 0, by = `discord:${user.id}:${user.name}`;

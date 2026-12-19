@@ -28,6 +28,9 @@ site gives the Verified role and the series roles in Discord by itself. #onboard
 | Xtreme Scoring | Not asked: GLR HUB replaces it |
 | Manufacturer (Chevrolet, Ford, Toyota) | Not asked |
 | Registering | Once, for good; each season only the series sign up |
+| Where registering happens | On the first sign-in: the Register page took over the old "Which driver are you?" question (Dec 19, 2026) |
+| Who registers | Everyone who signs in. Three choices: "I've raced in GLR" (pick yourself), "I'm new to GLR" (iRacing ID), "I don't race" |
+| People who don't race | Get Verified too, and are asked the military question too |
 | Joining a series | Any time while signups are open, including mid-season |
 | Signups for a new season | Closed until a Series Director opens them; closed by the director, or by the site when the season is over |
 | "Season is over" | The last race on the season's schedule has official results |
@@ -61,7 +64,8 @@ No driver sees anything yet.
 
 ### Step 2: registration
 
-- A Register page: sign in with Discord, then name, iRacing Customer ID, and the military or first responder question
+- The Register page, shown on the first sign-in: who you are (pick yourself from the drivers who've raced, or type your
+  iRacing ID if you're new, or "I don't race"), your name, and
   with the branch.
 - Finishing it gives Verified and takes off Unverified.
 - The military answer is private to Admins, with a to-do list of "said yes, no GLR Warrior role yet". The GLR Warrior
