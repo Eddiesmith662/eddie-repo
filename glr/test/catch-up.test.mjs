@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeSite, week, text, ADMIN_ROLE } from "./helpers.mjs";
 
-const plain = h => text(h).replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
+const plain = h => text(h).replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&gt;/g, ">");
 const R = { verified: "500001", unverified: "500002", pit: "500004", cup: "500003", warrior: "700007", race: "333333" };
 const ADMIN = { id: "1", roles: [ADMIN_ROLE], nick: "Test Admin" };
 const who = (n, nick, roles = []) => ({ id: String(600000000 + n), roles, nick });
@@ -139,4 +139,52 @@ test("a Series Director takes the series role off last season's drivers who didn
   // a Series Director of another series can't do it here
   await s.signIn(who(9, "Stranger"));
   assert.equal((await s.post(P, { action: "clear_all" })).status, 404);
+});
+
+test("Registrations can list everyone in the Discord server who has never signed in to GLR HUB, when an Admin asks", async () => {
+  const { s } = await setup();
+  // two people the site knows: one registered, one who only signed in
+  await s.signIn(who(1, "Vet Unknown")); await s.post("/register", { action: "register", who: "none", name: "Vet Unknown", military: "yes", branch: "Army" });
+  s.DB.raw.prepare("DELETE FROM sessions WHERE discord_id = '600000001'").run();           // not signed in lately
+  await s.signIn(who(2, "Signed In Only"));
+  // the server: those two, three the site has never seen, and two bots
+  const member = (id, name, roles, extra = {}) => ({ user: { id, username: name.toLowerCase().replace(/ /g, ""), global_name: name, ...extra.user }, nick: extra.nick || null, roles, joined_at: "2026-10-01T12:00:00Z" });
+  const server = [member("600000001", "Vet Unknown", [R.verified, R.warrior]), member("600000002", "Signed In Only", [R.verified]), member("1", "Test Admin", [ADMIN_ROLE]),
+    member("700000001", "Zed Stranger", [R.unverified]), member("700000002", "amy plain", [R.verified], { nick: "Amy Nickname" }), member("700000003", "No Roles", []),
+    member("900000001", "GLR HUB", [], { user: { bot: true } }), member("900000002", "Other Bot", [], { user: { bot: true } })];
+  const calls = [], real = globalThis.fetch;
+  let mode = "ok";
+  globalThis.fetch = async (u, init = {}) => {
+    u = String(u);
+    if (!((init.headers && init.headers.authorization) || "").startsWith("Bot ") || !u.includes("/guilds/g/members?")) return real(u, init);
+    calls.push(`${init.method || "GET"} ${u.replace("https://discord.com/api/v10", "")}`);
+    if (mode === "no-intent") return new Response('{"code":50001}', { status: 403 });
+    const after = new URL(u).searchParams.get("after"), rest = server.filter(m => BigInt(m.user.id) > BigInt(after)).sort((a, b) => (BigInt(a.user.id) < BigInt(b.user.id) ? -1 : 1));
+    return Response.json(rest.slice(0, 1000));
+  };
+  await s.signIn(ADMIN);
+  // before the button is pressed, the page asks nothing of Discord
+  let html = (await s.page("/registrations")).html;
+  assert.match(plain(html), /In the GLR Discord, never signed in to GLR HUB Everyone in the Discord server the site has never seen\./);
+  assert.match(html, /<button class="btn ghost">Check Discord now<\/button>/);
+  assert.match(plain(html), /Not known for 1: Vet Unknown/);
+  assert.equal(calls.length, 0);
+  // pressed: the three strangers, by name, with what they are in Discord; bots and people the site knows are left out
+  html = (await s.post("/registrations", { action: "members" })).html;
+  const sec = plain(html.split('id="discord"')[1].split('id="all"')[0]);
+  assert.match(sec, /In the GLR Discord, never signed in to GLR HUB \(3\)/);
+  assert.match(sec, /6 people in the server \(bots left out\) · 3 have signed in to GLR HUB · 3 haven't \. Checked just now\./);
+  assert.match(sec, /Amy Nickname 700000002 Oct 1, 2026 Verified No Roles 700000003 Oct 1, 2026 neither Verified nor Unverified Zed Stranger 700000001 Oct 1, 2026 Unverified/);
+  assert.doesNotMatch(sec, /GLR HUB 9|Other Bot|Vet Unknown|Signed In Only|Test Admin/);
+  assert.deepEqual(calls, ["GET /guilds/g/members?limit=1000&after=0"]);                  // one read, nothing else
+  // with the list just read, the GLR Warrior roles are known for certain: Vet Unknown has it
+  assert.doesNotMatch(plain(html), /Not known for/);
+  assert.match(plain(html), /GLR Warrior role to give by hand \(0\)/);
+  assert.match(plain(html), /Vet Unknown .* Yes · Army has GLR Warrior/);
+  // the switch isn't on for the bot: said plainly, with where to turn it on
+  mode = "no-intent";
+  assert.match(plain((await s.post("/registrations", { action: "members" })).html), /Discord wouldn't give the bot the member list\. Switch on Server Members Intent for the bot: Discord Developer Portal > the app > Bot > Privileged Gateway Intents, then Save Changes\./);
+  // only Admins
+  await s.signIn(who(2, "Signed In Only"));
+  assert.equal((await s.post("/registrations", { action: "members" })).status, 404);
 });

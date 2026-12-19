@@ -63,7 +63,7 @@ import { pointsHealth } from "./pointscheck.js";
 import { computeStats, leaders, COLUMNS } from "./stats.js";
 import { THEMES, themeOf } from "./themes.js";
 import { ASSETS } from "./assets.js";
-import { botConfigured, checkBot, isRoleId, givableRoles } from "./bot.js";
+import { botConfigured, checkBot, isRoleId, givableRoles, listMembers } from "./bot.js";
 import { BRANCHES, getRegistration, cleanRegistration, saveRegistration, listRegistrations, countRegistrations, grantVerified, retryPendingRoles } from "./register.js";
 import { parseExport, parseOverlay } from "./parse.js";
 import { configured, login, callback, currentUser, logout, canEdit, canSteward, cookies,
@@ -654,7 +654,7 @@ function registerPage(user, { open = false, reg = null, v = {}, msg = "", signup
 // whether a registered person has the GLR Warrior role in Discord, as the site last saw it: "has", "none", "unknown"
 // (they haven't used the site lately) or "" (the role isn't set on Settings)
 const warriorState = (r, roles, warrior) => !warrior ? "" : !roles.has(r.discord_id) ? "unknown" : roles.get(r.discord_id).includes(warrior) ? "has" : "none";
-function registrationsPage(user, list, msg = "", { unregistered = [], roles = new Map(), warrior = "" } = {}) {
+function registrationsPage(user, list, msg = "", { unregistered = [], roles = new Map(), warrior = "", discord = null, verified = "", unverifiedRole = "" } = {}) {
   const yes = list.filter(r => r.military).length, waiting = list.filter(r => !r.roles_at).length;
   const todo = list.filter(r => r.military && warriorState(r, roles, warrior) === "none"), unsure = list.filter(r => r.military && warriorState(r, roles, warrior) === "unknown");
   let body = `<h1>Registrations</h1><p class="sub">Everyone who has registered on GLR HUB, drivers and people who don't race. Only Admins see this page; the military or first responder answer is private.</p>`;
@@ -673,6 +673,17 @@ function registrationsPage(user, list, msg = "", { unregistered = [], roles = ne
     <div class="wrap"><table><tr><th>Discord</th><th>Driver</th><th>Last signed in</th></tr>${unregistered.map(a => `<tr><td>${esc(a.name || "")}<br><span class="tag">${esc(a.discord_id)}</span></td>
       <td>${a.cust_id ? driverLink(a.cust_id, a.driver || a.cust_id) : a.cust_id === 0 ? `<span class="tag">Doesn't race</span>` : `<span class="tag">Hasn't said</span>`}</td><td>${day(a.last_seen)}</td></tr>`).join("")}</table></div>`
     : `<p class="hint">Everyone who has signed in has registered.</p>`);
+  // in the Discord server, never signed in to GLR HUB: asked of Discord only when an Admin presses the button
+  const known = new Set([...list.map(r => r.discord_id), ...unregistered.map(a => a.discord_id)]);
+  const strangers = discord && discord.ok ? discord.members.filter(m => !known.has(m.id)).sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" })) : [];
+  body += `<h2 id="discord">In the GLR Discord, never signed in to GLR HUB${discord && discord.ok ? ` (${strangers.length})` : ""}</h2>
+    <p class="tag" style="white-space:normal">Everyone in the Discord server the site has never seen. The site asks Discord for the member list only when you press the button, and keeps none of it.</p>
+    <form method="post" action="#discord"><input type="hidden" name="action" value="members"><p><button class="btn ghost">${discord ? "Check Discord again" : "Check Discord now"}</button></p></form>`;
+  if (discord && !discord.ok) body += `<div class="msg bad">${esc(discord.error)}</div>`;
+  if (discord && discord.ok) body += `<p class="tag" style="white-space:normal">${discord.members.length} people in the server (bots left out) · ${discord.members.length - strangers.length} have signed in to GLR HUB · <b>${strangers.length} haven't</b>. Checked just now.</p>`
+    + (strangers.length ? `<div class="wrap"><table><tr><th>Discord</th><th>Joined the server</th><th>In Discord they are</th></tr>${strangers.map(m => `<tr><td>${esc(m.name)}<br><span class="tag">${esc(m.id)}</span></td><td>${m.joined ? day(m.joined) : ""}</td>
+      <td>${verified && m.roles.includes(verified) ? "Verified" : unverifiedRole && m.roles.includes(unverifiedRole) ? `<span class="st bad">Unverified</span>` : `<span class="tag">neither Verified nor Unverified</span>`}</td></tr>`).join("")}</table></div>`
+      : `<p class="hint">Everyone in the server has signed in to GLR HUB.</p>`);
   body += `<h2 id="all">Registered (${list.length})</h2>`;
   body += list.length ? `<div class="wrap"><table><tr><th>Registered</th><th>Discord</th><th>Name</th><th>Driver</th><th>Military or first responder</th><th>Verified role in Discord</th></tr>` + list.map(r => `<tr>
       <td>${day(r.created_at)}</td><td>${esc(r.discord_name || "")}<br><span class="tag">${esc(r.discord_id)}</span></td><td>${esc(r.name)}</td>
@@ -2590,9 +2601,10 @@ const site = {
       if (path === `${BASE}/registrations`) {
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/registrations`, 302);
         if (!user.admin) return notFound("Check the link.", user);              // Admins only: the military answer is private
-        let msg = "";
+        let msg = "", discord = null;
         if (request.method === "POST" && sameOrigin(request, url)) {
           const f = await request.formData(), id = String(f.get("id") || ""), reg = f.get("action") === "roles" ? await getRegistration(db, id) : null;
+          if (f.get("action") === "members") discord = await listMembers(env);          // reads the server's member list; changes nothing
           if (reg) {
             const r = await grantVerified(env, db, id, { manual: true }), who = (await listRegistrations(db)).find(x => x.discord_id === id) || reg;
             await logChange(db, { by: `discord:${user.id}:${user.name}`, kind: "account", summary: r.ok ? `Verified role given in Discord to ${who.discord_name || reg.name}` : `Couldn't give ${who.discord_name || reg.name} the Verified role in Discord: ${r.error}` });
@@ -2600,7 +2612,11 @@ const site = {
           }
         }
         const regs = await listRegistrations(db), have = new Set(regs.map(r => r.discord_id));
-        return registrationsPage(user, regs, msg, { unregistered: (await listAccounts(db)).filter(a => !have.has(a.discord_id)), roles: await accountRoles(db), warrior: await getSetting(db, "warrior_role") || "" });
+        // with the member list just read, each person's roles are known for certain (the GLR Warrior list has no "not known")
+        const roles = await accountRoles(db);
+        if (discord && discord.ok) for (const m of discord.members) roles.set(m.id, m.roles);
+        return registrationsPage(user, regs, msg, { unregistered: (await listAccounts(db)).filter(a => !have.has(a.discord_id)), roles, warrior: await getSetting(db, "warrior_role") || "",
+          discord, verified: await getSetting(db, "verified_role") || "", unverifiedRole: await getSetting(db, "unverified_role") || "" });
       }
       if (path === `${BASE}/me/driver`) {
         // which driver are you? Asked once after signing in; open any time from My races or Protests ("Not you?")

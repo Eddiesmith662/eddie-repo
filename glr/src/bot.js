@@ -13,6 +13,7 @@
  *   botConfigured(env)                          the secret and the server ID are there
  *   checkBot(env, { managed, protect })         what the bot can and can't do right now; changes nothing
  *   giveRole(env, allowed, userId, roleId, why) / takeRole(...)      -> { ok } or { ok: false, error, retry }
+ *   listMembers(env)                            everyone in the server (needs the bot's Server Members Intent); reads only
  */
 const API = "https://discord.com/api/v10";
 const MANAGE_ROLES = 1n << 28n, ADMINISTRATOR = 1n << 3n;
@@ -91,3 +92,28 @@ async function setRole(env, allowed, method, userId, roleId, why) {
 }
 export const giveRole = (env, allowed, userId, roleId, why = "") => setRole(env, allowed, "PUT", userId, roleId, why);
 export const takeRole = (env, allowed, userId, roleId, why = "") => setRole(env, allowed, "DELETE", userId, roleId, why);
+
+/*
+ * Everyone in the Discord server, for the Admins' list of people who have never signed in to GLR HUB (Eddie, Dec 19,
+ * 2026). Reads only. Discord gives a bot the member list only when "Server Members Intent" is switched on for it in
+ * the Developer Portal (Bot > Privileged Gateway Intents); without it this says so. Bots are left out.
+ * Returns { ok: true, members: [{ id, name, roles, joined }] } or { ok: false, error }.
+ */
+export async function listMembers(env) {
+  if (!botConfigured(env)) return { ok: false, error: "The site's Discord bot isn't set up yet." };
+  const members = [];
+  let after = "0";
+  for (let page = 0; page < 30; page++) {                       // 1,000 a page: 30,000 members at most
+    const r = await call(env, "GET", `/guilds/${env.DISCORD_GUILD_ID}/members?limit=1000&after=${after}`);
+    if (!r) return { ok: false, error: "Discord didn't answer. Try again in a minute." };
+    if (r.status === 403) return { ok: false, error: "Discord wouldn't give the bot the member list. Switch on Server Members Intent for the bot: Discord Developer Portal > the app > Bot > Privileged Gateway Intents, then Save Changes." };
+    if (r.status === 401) return { ok: false, error: "Discord turned the bot's password down." };
+    if (!r.ok) return { ok: false, error: `Discord answered ${r.status} when asked for the member list.` };
+    const rows = await r.json();
+    if (!Array.isArray(rows) || !rows.length) break;
+    for (const m of rows) if (m.user && !m.user.bot) members.push({ id: String(m.user.id), name: m.nick || m.user.global_name || m.user.username || String(m.user.id), roles: m.roles || [], joined: m.joined_at || "" });
+    after = String(rows[rows.length - 1].user.id);
+    if (rows.length < 1000) break;
+  }
+  return { ok: true, members };
+}
