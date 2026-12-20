@@ -1893,6 +1893,27 @@ const etParts = iso => { const d = new Date(iso); if (isNaN(d)) return { date: "
 const SIGNUP_CSS = `<style>.su{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:12px 16px;margin:12px 0}.su h2{margin:0 0 2px;font-size:18px}.su p{margin:6px 0}
 .su .pick{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.su input[type=text]{width:90px}.su .nums{white-space:normal;line-height:1.7}
 .pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;border:1px solid var(--line)}.pill.ok{border-color:#2a7;color:#2a7}.pill.wait{border-color:#b80;color:#b80}.pill.no{border-color:#a33;color:#d55}</style>`;
+// The two times on the director's signups form are Eastern, and the rest of the site shows times in the viewer's own
+// zone. TEST - ignore dry run, Dec 20, 2026: 5:05 and 5:20 PM typed in Central were taken as Eastern, so signups were
+// already open to everyone when they were opened, and a new driver signed up in what was meant to be
+// keep-your-number week. Under each box the page now says what the time is in the viewer's zone and how far away it
+// is, and asks before saving an open-to-everyone time that has already passed.
+const ROUND_TIMES_JS = `<script>(()=>{const f=document.querySelector('input[name=keep_date]');if(!f)return;const form=f.form;
+const et=(d,t)=>{const m=/^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(d||''),h=/^(\\d{1,2}):(\\d{2})/.exec(t||'12:00');if(!m||!h)return null;
+  const fmt=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'});
+  for(const off of[4,5]){const u=Date.UTC(+m[1],+m[2]-1,+m[3],+h[1]+off,+h[2]);const p=Object.fromEntries(fmt.formatToParts(new Date(u)).map(x=>[x.type,x.value]));
+    if(+p.year===+m[1]&&+p.month===+m[2]&&+p.day===+m[3]&&+p.hour===+h[1]&&+p.minute===+h[2])return u;}
+  return Date.UTC(+m[1],+m[2]-1,+m[3],+h[1]+5,+h[2]);};
+const span=ms=>{const n=Math.round(Math.abs(ms)/6e4);if(n<1)return'less than a minute';const d=Math.floor(n/1440),h=Math.floor(n%1440/60),mi=n%60,p=(x,w)=>x+' '+w+(x===1?'':'s');
+  return d?p(d,'day')+(h?' '+p(h,'hour'):''):h?p(h,'hour')+(mi?' '+p(mi,'minute'):''):p(mi,'minute');};
+const at=k=>et(form[k+'_date'].value,form[k+'_time'].value);
+const show=k=>{const u=at(k),el=document.getElementById('tz-'+k);if(!el)return;if(u===null){el.textContent='';return;}
+  const mine=new Date(u).toLocaleString([], {weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}),ms=u-Date.now();
+  el.innerHTML='';el.append('In your time: '+mine+'. ');const b=document.createElement(ms<0?'b':'span');b.textContent=ms<0?'That was '+span(ms)+' ago.':'In '+span(ms)+'.';el.append(b);};
+const all=()=>{show('keep');show('open');};
+['keep_date','keep_time','open_date','open_time'].forEach(n=>form[n].addEventListener('input',all));all();setInterval(all,30000);
+form.addEventListener('submit',e=>{const o=at('open');if(o!==null&&o<=Date.now()&&!confirm('"Opens to everyone" is already in the past ('+span(o-Date.now())+' ago, Eastern time).\\n\\nSignups will be open to everyone straight away: there will be no keep-your-number week.\\n\\nContinue?'))e.preventDefault();});
+})();</script>`;
 const windowLine = (round, state) => state === "soon" ? `Signups start ${when(round.keep_at)}.`
   : state === "keep" ? `<b>Keep-your-number week.</b> Drivers who raced last season can keep their number. Signups open to everyone ${when(round.open_at)}.`
   : state === "open" ? `<b>Open to everyone:</b> first come, first served.` : `Signups are closed.`;
@@ -1971,10 +1992,10 @@ function signupsAdminPage(sr, user, { round, list = [], held = null, flags = nul
     ? `<form method="post" style="display:inline">${hid("reopen")}<button class="link">Reopen them</button></form>`
     : `<form method="post" style="display:inline" onsubmit="return confirm('Close signups? Drivers can\\'t sign up or change after this. You still can.')">${hid("close")}<button class="link">Close signups</button></form>`}</p>`;
   body += `<form method="post">${hid("round")}<label for="rn">Season name</label><input type="text" id="rn" name="name" maxlength="60" required placeholder="2027 Season 1" value="${round && state !== "closed" ? esc(round.name) : upcoming ? esc(upcoming.name) : ""}">
-    <div class="grid"><label>Keep-your-number week starts<br><input type="date" name="keep_date" required value="${k.date}"> <input type="time" name="keep_time" value="${k.time}" style="width:120px"></label>
-    <label>Opens to everyone<br><input type="date" name="open_date" required value="${o.date}"> <input type="time" name="open_time" value="${o.time}" style="width:120px"></label></div>
-    <p class="tag">Times are Eastern. In the first window, drivers who raced last season can keep their number and nobody else can take it. After that, every number not kept is first come, first served. Every signup waits for your approval.</p>
-    <p><button class="btn">${round && state !== "closed" ? "Save" : "Open signups"}</button></p></form>`;
+    <div class="grid"><label>Keep-your-number week starts (Eastern)<br><input type="date" name="keep_date" required value="${k.date}"> <input type="time" name="keep_time" value="${k.time}" style="width:120px"><span class="tag tzline" id="tz-keep" style="display:block;white-space:normal"></span></label>
+    <label>Opens to everyone (Eastern)<br><input type="date" name="open_date" required value="${o.date}"> <input type="time" name="open_time" value="${o.time}" style="width:120px"><span class="tag tzline" id="tz-open" style="display:block;white-space:normal"></span></label></div>
+    <p class="tag">Times are Eastern, whatever time zone you're in: the line under each box says what it is in your own time and how far away it is. In the first window, drivers who raced last season can keep their number and nobody else can take it. After that, every number not kept is first come, first served. Every signup waits for your approval.</p>
+    <p><button class="btn">${round && state !== "closed" ? "Save" : "Open signups"}</button></p></form>${ROUND_TIMES_JS}`;
   const sq = seriesQuestion(sr);
   const questionForm = `<h2 id="question">A question for drivers signing up</h2><p class="tag" style="white-space:normal">One extra question on this series' signup, with a list of answers to pick from: for example the class and car in a multi-class series. Leave the question empty to ask nothing. ${sq ? `Asked now: <b>${esc(sq.question)}</b> (${sq.options.length} answers).` : "Nothing is asked now."}</p>
     <form method="post" action="#question">${hid("question")}<label for="qq">Question</label><input type="text" id="qq" name="question" maxlength="120" value="${esc(sr.question || "")}" placeholder="Which class and car will you race?" style="max-width:520px">
@@ -2119,7 +2140,9 @@ async function signupRoutes(request, env, db, url, path, user) {
           const up = await upcomingSeason(db, sr.id);
           if (r.created || (up && round && up.name === round.name)) await setUpcomingSeason(db, sr.id, r.name).catch(() => {});
           await log(`${r.created ? "Signups opened" : "Signup dates changed"} for ${r.name}: keep-your-number from ${day(r.keep)}, open to everyone from ${day(r.open)}`);
-          msg = r.created ? `Opened signups for ${r.name}.` : "Saved.";
+          const nowAt = Date.now(), stands = Date.parse(r.open) <= nowAt ? " They are open to everyone now: the open-to-everyone time has already passed (times are Eastern)."
+            : Date.parse(r.keep) <= nowAt ? ` Keep-your-number week is on; they open to everyone ${day(r.open)}.` : ` Nobody can sign up until ${day(r.keep)}.`;
+          msg = (r.created ? `Opened signups for ${r.name}.` : "Saved.") + stands;
         } else if (a === "question") {
           const q = cleanQuestion(f.get("question"), f.get("options"));
           await setSeriesQuestion(db, sr.id, q);
