@@ -64,7 +64,7 @@ import { computeStats, leaders, COLUMNS } from "./stats.js";
 import { THEMES, themeOf } from "./themes.js";
 import { ASSETS } from "./assets.js";
 import { botConfigured, checkBot, isRoleId, givableRoles, listMembers } from "./bot.js";
-import { BRANCHES, getRegistration, cleanRegistration, saveRegistration, listRegistrations, countRegistrations, grantVerified, retryPendingRoles } from "./register.js";
+import { BRANCHES, removeRegistration, getRegistration, cleanRegistration, saveRegistration, listRegistrations, countRegistrations, grantVerified, retryPendingRoles } from "./register.js";
 import { parseExport, parseOverlay } from "./parse.js";
 import { configured, login, callback, currentUser, logout, canEdit, canSteward, cookies,
   raceControlUser, overlayUser, recheckRoles, BLOCK_MSG, PROGRAMS, linkStart, linkPoll, linkFind, linkAllow, programSignOut, listProgramSessions, revokeProgramSession } from "./auth.js";
@@ -660,7 +660,7 @@ function registrationsPage(user, list, msg = "", { unregistered = [], roles = ne
   const yes = list.filter(r => r.military).length, waiting = list.filter(r => !r.roles_at).length;
   const todo = list.filter(r => r.military && warriorState(r, roles, warrior) === "none"), unsure = list.filter(r => r.military && warriorState(r, roles, warrior) === "unknown");
   let body = `<h1>Registrations</h1><p class="sub">Everyone who has registered on GLR HUB, drivers and people who don't race. Only Admins see this page; the military or first responder answer is private.</p>`;
-  if (msg) body += `<div class="msg ${/^(Given|The Verified role)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
+  if (msg) body += `<div class="msg ${/^(Given|The Verified role|Removed)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
   body += `<p class="tag" style="white-space:normal">${list.length} registered · ${yes} said yes to military or first responder (the GLR Warrior role is given by hand in Discord) · ${waiting} still waiting for the Verified role.</p>`;
   // the GLR Warrior role is given by hand: who said yes and doesn't have it yet
   body += `<h2 id="warrior">GLR Warrior role to give by hand${warrior ? ` (${todo.length})` : ""}</h2>`;
@@ -687,11 +687,11 @@ function registrationsPage(user, list, msg = "", { unregistered = [], roles = ne
       <td>${verified && m.roles.includes(verified) ? "Verified" : unverifiedRole && m.roles.includes(unverifiedRole) ? `<span class="st bad">Unverified</span>` : `<span class="tag">neither Verified nor Unverified</span>`}</td></tr>`).join("")}</table></div>`
       : `<p class="hint">Everyone in the server has signed in to GLR HUB.</p>`);
   body += `<h2 id="all">Registered (${list.length})</h2>`;
-  body += list.length ? `<div class="wrap"><table><tr><th>Registered</th><th>Discord</th><th>Name</th><th>Driver</th><th>Military or first responder</th><th>Verified role in Discord</th></tr>` + list.map(r => `<tr>
+  body += list.length ? `<div class="wrap"><table><tr><th>Registered</th><th>Discord</th><th>Name</th><th>Driver</th><th>Military or first responder</th><th>Verified role in Discord</th>${user.overlord ? "<th></th>" : ""}</tr>` + list.map(r => `<tr>
       <td>${day(r.created_at)}</td><td>${esc(r.discord_name || "")}<br><span class="tag">${esc(r.discord_id)}</span></td><td>${esc(r.name)}</td>
       <td>${r.cust_id ? `${driverLink(r.cust_id, r.driver_name || r.cust_id)}<br><span class="tag">iRacing ID ${r.cust_id}</span>` : `<span class="tag">Doesn't race</span>`}</td>
       <td style="white-space:normal">${r.military ? `<b>Yes</b>${r.branch ? ` · ${esc(r.branch)}` : ""}${({ has: ` <span class="st good">has GLR Warrior</span>`, none: ` <span class="st bad">no GLR Warrior role</span>`, unknown: ` <span class="tag">role not known</span>` })[warriorState(r, roles, warrior)] || ""}` : "No"}</td>
-      <td style="white-space:normal">${regRole(r)}${r.roles_at ? "" : `<form method="post" style="display:inline"><input type="hidden" name="action" value="roles"><input type="hidden" name="id" value="${esc(r.discord_id)}"> <button class="link">Try again</button></form>`}</td></tr>`).join("") + `</table></div>`
+      <td style="white-space:normal">${regRole(r)}${r.roles_at ? "" : `<form method="post" style="display:inline"><input type="hidden" name="action" value="roles"><input type="hidden" name="id" value="${esc(r.discord_id)}"> <button class="link">Try again</button></form>`}</td>${user.overlord ? `<td>${r.discord_id === String(user.id) ? "" : `<form method="post" action="#all" onsubmit="return confirm('Remove this registration? They are signed out, lose Verified in Discord, and must register again. Their driver, results and signups stay.')"><input type="hidden" name="action" value="remove"><input type="hidden" name="id" value="${esc(r.discord_id)}"><button class="link">Remove</button></form>`}</td>` : ""}</tr>`).join("") + `</table></div>`
     : `<p class="hint">Nobody has registered yet.</p>`;
   return page("Registrations", body, { user });
 }
@@ -2652,6 +2652,17 @@ const site = {
         if (request.method === "POST" && sameOrigin(request, url)) {
           const f = await request.formData(), id = String(f.get("id") || ""), reg = f.get("action") === "roles" ? await getRegistration(db, id) : null;
           if (f.get("action") === "members") discord = await listMembers(env);          // reads the server's member list; changes nothing
+          if (f.get("action") === "remove") {
+            // the site owner only: it undoes something a person did for themself
+            if (!user.overlord) msg = "Only the site owner can remove a registration.";
+            else if (id === String(user.id)) msg = "You can't remove your own registration here: it would sign you out. Change it on the Register page.";
+            else try {
+              const who = (await listRegistrations(db)).find(x => x.discord_id === id), out = await removeRegistration(env, db, id);
+              const nm = (who && who.discord_name) || out.name;
+              await logChange(db, { by: `discord:${user.id}:${user.name}`, kind: "account", summary: `Registration removed: ${nm} (${out.name}). ${!out.roles ? "No Discord roles were changed" : out.roles.ok ? "Verified taken off in Discord" : `Discord roles not changed: ${out.roles.error}`}` });
+              msg = `Removed ${out.name}'s registration. They're signed out and will be asked to register the next time they sign in.` + (!out.roles ? "" : out.roles.ok ? " Verified is off in Discord." : ` Their Discord roles weren't changed (${out.roles.error}): take Verified off by hand.`);
+            } catch (e) { msg = e.message; }
+          }
           if (reg) {
             const r = await grantVerified(env, db, id, { manual: true }), who = (await listRegistrations(db)).find(x => x.discord_id === id) || reg;
             await logChange(db, { by: `discord:${user.id}:${user.name}`, kind: "account", summary: r.ok ? `Verified role given in Discord to ${who.discord_name || reg.name}` : `Couldn't give ${who.discord_name || reg.name} the Verified role in Discord: ${r.error}` });

@@ -287,3 +287,55 @@ test("Registrations: Admins see who registered, the private answer and the role;
   assert.match(page, /0 still waiting/);
   assert.ok(d.calls.every(c => c.endsWith(R.verified) || c.endsWith(R.unverified)));     // never any role but those two
 });
+
+test("the site owner can remove a registration: signed out, unlinked, Verified off, and asked to register again", async () => {
+  // Dec 20, 2026: asked for after the signups dry run, to try registering again with the same Discord account
+  const { s, d } = await setup({ open: true });
+  await s.signIn(OLD);
+  await s.post("/register", { action: "register", who: "cust:101", name: "Racer B", military: "no", branch: "" });
+  assert.equal(link(s, OLD.id), 101);
+  const oldCookie = s.cookie;
+  d.calls.length = 0;
+  // an Admin who isn't the owner has no Remove link and can't post it
+  await s.signIn(ADMIN);
+  assert.doesNotMatch((await s.page("/registrations")).html, /name="action" value="remove"/);
+  assert.match(plain((await s.post("/registrations", { action: "remove", id: OLD.id })).html), /Only the site owner can remove a registration\./);
+  assert.ok(reg(s, OLD.id));
+  // the owner: a Remove link on every row but their own
+  await s.signIn(OWNER);
+  await s.post("/register", { action: "register", who: "none", name: "The Owner", military: "no", branch: "" });
+  d.calls.length = 0;
+  const html = (await s.page("/registrations")).html;
+  assert.equal((html.match(/name="action" value="remove"/g) || []).length, 1);
+  assert.match(plain((await s.post("/registrations", { action: "remove", id: OWNER.id })).html), /You can't remove your own registration here/);
+  const done = plain((await s.post("/registrations", { action: "remove", id: OLD.id })).html);
+  assert.match(done, /Removed Racer B's registration\. They're signed out and will be asked to register the next time they sign in\. Verified is off in Discord\./);
+  assert.equal(reg(s, OLD.id), undefined);
+  assert.equal(link(s, OLD.id), undefined);
+  assert.deepEqual(d.calls, [`DELETE /guilds/g/members/${OLD.id}/roles/${R.verified}`, `PUT /guilds/g/members/${OLD.id}/roles/${R.unverified}`]);
+  assert.match(plain((await s.page("/history")).html), /Registration removed: Racer B \(Racer B\)\. Verified taken off in Discord/);
+  // the driver and its results stay
+  assert.match(plain((await s.page("/drivers/101")).html), /Racer B/);
+  // their old sign-in is dead, and signing in again lands on Register, which works as it did the first time
+  s.cookie = oldCookie;
+  assert.doesNotMatch((await s.page("/")).html, /Sign out/);
+  assert.match(await where(s, OLD), /^\/me\/driver\?first=1/);
+  d.calls.length = 0;
+  await s.post("/register", { action: "register", who: "cust:101", name: "Racer B", military: "no", branch: "" });
+  assert.equal(link(s, OLD.id), 101);
+  assert.deepEqual(d.calls, GAVE(OLD.id));
+  // removing someone who isn't registered says so
+  await s.signIn(OWNER);
+  assert.match(plain((await s.post("/registrations", { action: "remove", id: "600000999" })).html), /That person isn't registered\./);
+});
+
+test("removing a registration when Discord refuses: the registration still goes, and the page says to fix the role by hand", async () => {
+  const { s, d } = await setup({ open: true });
+  await s.signIn(NEW);
+  await s.post("/register", FRESH);
+  d.status[NEW.id] = { DELETE: 403 };
+  await s.signIn(OWNER);
+  const done = plain((await s.post("/registrations", { action: "remove", id: NEW.id })).html);
+  assert.match(done, /Removed New Driver's registration\..* Their Discord roles weren't changed \(.+\): take Verified off by hand\./);
+  assert.equal(reg(s, NEW.id), undefined);
+});

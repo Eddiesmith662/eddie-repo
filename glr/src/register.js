@@ -90,3 +90,36 @@ export async function retryPendingRoles(env, db, limit = 10) {
   for (const r of rows) if ((await grantVerified(env, db, r.discord_id)).ok) done++;
   return { tried: rows.length, done };
 }
+
+/*
+ * Remove someone's registration (the site owner, Registrations page; Dec 20, 2026), so their next visit starts from
+ * the beginning: they sign in and land on the Register page again. Asked for after the signups dry run, to try
+ * registering a second time with the same Discord account.
+ *
+ * Goes: the registration, their link to a driver (and a claim on one still waiting), and their sign-ins, so they're
+ * signed out everywhere. In Discord, Verified comes off and Unverified goes back on, so Discord and the site agree.
+ * Stays: the driver and its results, their signups and car numbers, and every series' drivers' role.
+ * Returns { name, roles: { ok } | { ok: false, error } | null } (null: no bot or no Verified role set, nothing to do).
+ */
+export async function removeRegistration(env, db, discordId) {
+  const reg = await getRegistration(db, discordId);
+  if (!reg) throw new Error("That person isn't registered.");
+  const id = String(discordId);
+  await db.batch([
+    db.prepare(`DELETE FROM registrations WHERE discord_id = ?`).bind(id),
+    db.prepare(`DELETE FROM driver_links WHERE discord_id = ?`).bind(id),
+    db.prepare(`DELETE FROM link_claims WHERE discord_id = ? AND status = 'open'`).bind(id),
+    db.prepare(`DELETE FROM sessions WHERE discord_id = ?`).bind(id),
+  ]);
+  const verified = await getSetting(db, "verified_role"), unverified = await getSetting(db, "unverified_role");
+  let roles = null;
+  if (verified && botConfigured(env)) {
+    const allowed = [verified, unverified].filter(Boolean);
+    roles = await takeRole(env, allowed, id, verified, "Registration removed on GLR HUB");
+    if (roles.ok && unverified) {
+      const on = await giveRole(env, allowed, id, unverified, "Registration removed on GLR HUB");
+      if (!on.ok) roles = { ok: false, error: `Verified was taken off, but Unverified couldn't be put back: ${on.error}` };
+    }
+  }
+  return { name: reg.name, roles };
+}
