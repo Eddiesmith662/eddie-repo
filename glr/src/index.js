@@ -698,6 +698,7 @@ function registrationsPage(user, list, msg = "", { unregistered = [], roles = ne
 
 function accountsPage(user, { accounts = [], claims = [], all = [], msg = "", series = [], directors = [], roles = new Map(), officialRole = "", blocks = new Map() } = {}) {
   let body = `<h1>Accounts</h1><p class="sub">Everyone who has signed in to GLR HUB with Discord. Only Series Directors and Admins can see which driver each person is.</p>`;
+  if (user.admin) body += `<p class="stw"><a href="${BASE}/signup/all">Open signups for every series</a> <span class="tag">one set of dates, at the start of a season</span></p>`;
   if (user.admin) body += `<p class="stw"><a href="${BASE}/registrations">Registrations</a> <span class="tag">every driver who has registered on GLR HUB, and whether they have the Verified role</span></p>`;
   if (msg) body += `<div class="msg ${/^(Linked|Unlinked|Approved|Rejected|Set)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
   body += `<h2>Disputes</h2>` + (claims.length ? `<div class="wrap"><table><tr><th>Who</th><th>Says they're</th><th>Linked now to</th><th>Asked</th><th></th></tr>` + claims.map(c => `<tr>
@@ -1982,12 +1983,34 @@ function signupPage(user, cards, { msgs = [], same = "", pit = "", mustRegister 
 }
 
 // a series' signups, for its directors and admins: open them, approve, change, release, add
+function signupsAllPage(user, rows, msg = "", v = null) {
+  const live = r => ["soon", "keep", "open"].includes(r.state), can = rows.filter(r => !live(r));
+  let body = SIGNUP_CSS + `<h1>Open signups for every series</h1><p class="sub">One set of dates for every series you tick. Each series is opened exactly as its own Director tab would open it, and its Series Director can change its dates, add a question, approve drivers and close it from there afterwards.</p>`;
+  if (msg) body += `<div class="msg ${/^Opened/.test(msg) && !/Stopped at/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
+  const val = k => esc(v ? v[k] : k.endsWith("_time") ? "12:00" : "");
+  const line = r => { const nm = v ? v.names.get(r.sr.id) || "" : (r.up && r.up.name) || "", on = v ? v.ticked.has(r.sr.id) : !r.sr.hidden;
+    return `<tr><td><label class="chk"><input type="checkbox" name="s_${r.sr.id}"${on ? " checked" : ""}> <b>${esc(r.sr.short_name)}</b></label>${r.sr.hidden ? ` <span class="cls">Hidden</span>` : ""}</td>
+      <td><input type="text" name="n_${r.sr.id}" maxlength="60" placeholder="2027 Season 1" value="${esc(nm)}" aria-label="Season name for ${esc(r.sr.short_name)}" style="max-width:280px"></td>
+      <td class="tag" style="white-space:normal">${r.state === "closed" ? `${esc(r.round.name)}: closed` : "No signups yet"}${r.up ? ` · upcoming season: ${esc(r.up.name)}` : ""}</td></tr>`; };
+  if (can.length) body += `<form method="post"><div class="grid"><label>Keep-your-number week starts (Eastern)<br><input type="date" name="keep_date" required value="${val("keep_date")}"> <input type="time" name="keep_time" value="${val("keep_time")}" style="width:120px"><span class="tag tzline" id="tz-keep" style="display:block;white-space:normal"></span></label>
+    <label>Opens to everyone (Eastern)<br><input type="date" name="open_date" required value="${val("open_date")}"> <input type="time" name="open_time" value="${val("open_time")}" style="width:120px"><span class="tag tzline" id="tz-open" style="display:block;white-space:normal"></span></label></div>
+    <p class="tag">Times are Eastern, whatever time zone you're in: the line under each box says what it is in your own time and how far away it is. In the first window, drivers who raced last season can keep their number and nobody else can take it. After that, every number not kept is first come, first served.</p>
+    <div class="wrap"><table><tr><th>Series</th><th>Season name</th><th>Now</th></tr>${can.map(line).join("")}</table></div>
+    <p class="tag">Each series needs its own season name. One is filled in where the series already has an upcoming season; opening signups adds that season if it isn't there. Untick a series to leave it alone.</p>
+    <p><button class="btn">Open signups for the ticked series</button></p></form>${ROUND_TIMES_JS}`;
+  else body += `<p class="hint">Every series already has signups open.</p>`;
+  const open = rows.filter(live);
+  if (open.length) body += `<h2>Already open</h2><p class="tag">Not changed from this page. Change a series' dates or close it on its own page.</p><div class="wrap"><table><tr><th>Series</th><th>Season</th><th>Now</th></tr>${open.map(r => `<tr><td><a href="${BASE}/${esc(r.sr.slug)}/signups">${esc(r.sr.short_name)}</a></td><td>${esc(r.round.name)}</td><td style="white-space:normal">${windowLine(r.round, r.state)}</td></tr>`).join("")}</table></div>`;
+  return page("Open signups for every series", body, { user });
+}
+
 function signupsAdminPage(sr, user, { round, list = [], held = null, flags = null, msg = "", upcoming = null, away = [] } = {}) {
   const S = `${BASE}/${esc(sr.slug)}`, state = roundState(round), hid = (a, id) => `<input type="hidden" name="action" value="${a}">${id ? `<input type="hidden" name="id" value="${id}">` : ""}`;
   let body = seriesTabs(sr, "director", [], null, user) + SIGNUP_CSS + `<p class="crumb"><a href="${S}/director">Director</a> › Signups and car numbers</p>`;
   if (msg) body += `<div class="msg ${/^(Saved|Opened|Closed|Reopened|Approved|Declined|Released|Changed|Added|Given|Taken)/.test(msg) ? "ok" : "bad"}" id="top">${esc(msg)}</div>`;
   const k = round && state !== "closed" ? etParts(round.keep_at) : { date: "", time: "12:00" }, o = round && state !== "closed" ? etParts(round.open_at) : { date: "", time: "12:00" };
   body += `<h2>${!round ? "Open signups" : state === "closed" ? "Open signups for a new season" : esc(round.name)}</h2>`;
+  if (user.admin && (!round || state === "closed")) body += `<p class="tag">Admins: <a href="${BASE}/signup/all">open signups for every series at once</a>.</p>`;
   if (round) body += `<p class="tag">${state === "closed" ? `${esc(round.name)}: signups are closed.` : windowLine(round, state)} ${state === "closed"
     ? `<form method="post" style="display:inline">${hid("reopen")}<button class="link">Reopen them</button></form>`
     : `<form method="post" style="display:inline" onsubmit="return confirm('Close signups? Drivers can\\'t sign up or change after this. You still can.')">${hid("close")}<button class="link">Close signups</button></form>`}</p>`;
@@ -2118,6 +2141,46 @@ async function signupRoutes(request, env, db, url, path, user) {
       cards.push({ round: r, state, list, hold, mine: user && user.cust ? mineIn(list, user.cust) : null, ticked: vals.has(r.id), value: (vals.get(r.id) || {}).num || "", com: (vals.get(r.id) || {}).com || "", ans: (vals.get(r.id) || {}).ans || "" });
     }
     return signupPage(user, cards, { msgs, same, pit, mustRegister });
+  }
+  // Open signups for every series at once (Admins; Dec 20, 2026). Until then each series was opened on its own
+  // Director tab, ten times over at the start of a season. Each ticked series is opened exactly as its own form would:
+  // same two times for all, its own season name. A series with signups already open is never touched here.
+  if (path === `${BASE}/signup/all`) {
+    if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/signup/all`, 302);
+    if (!user.admin) return notFound("Only Admins can open signups for every series at once. Series Directors open their own on the Director tab.", user);
+    await autoCloseSignups(db);
+    const load = async () => { const out = [];
+      for (const sr of (await listSeries(db)).filter(x => !x.past)) { const round = await currentRound(db, sr.id); out.push({ sr, round, state: roundState(round), up: await upcomingSeason(db, sr.id) }); }
+      return out; };
+    let rows = await load(), msg = "", v = null;
+    if (request.method === "POST") {
+      if (!sameOrigin(request, url)) return notFound("Open signups from this page.", user);
+      const f = await request.formData(), by = `discord:${user.id}:${user.name}`, done = [];
+      v = { keep_date: f.get("keep_date") || "", keep_time: f.get("keep_time") || "", open_date: f.get("open_date") || "", open_time: f.get("open_time") || "", names: new Map(), ticked: new Set() };
+      for (const r of rows) { v.names.set(r.sr.id, String(f.get(`n_${r.sr.id}`) || "").trim()); if (f.get(`s_${r.sr.id}`)) v.ticked.add(r.sr.id); }
+      const want = rows.filter(r => v.ticked.has(r.sr.id) && !["soon", "keep", "open"].includes(r.state)), noName = want.filter(r => !v.names.get(r.sr.id));
+      if (!want.length) msg = "Tick at least one series.";
+      else if (noName.length) msg = `Name the season for ${noName.map(r => r.sr.short_name).join(", ")}, like 2027 Season 1. Nothing was opened.`;
+      else {
+        let stopped = "";
+        for (const r of want) {
+          try {
+            const sv = await saveRound(db, r.sr.id, { name: v.names.get(r.sr.id), keepDate: v.keep_date, keepTime: v.keep_time, openDate: v.open_date, openTime: v.open_time }, by);
+            await setUpcomingSeason(db, r.sr.id, sv.name).catch(() => {});          // signups are for the upcoming season: the two share one name
+            await logChange(db, { by, seriesId: r.sr.id, kind: "signup", summary: `Signups opened for ${sv.name}: keep-your-number from ${day(sv.keep)}, open to everyone from ${day(sv.open)} (opened for several series at once)` });
+            done.push({ name: r.sr.short_name, sv });
+          } catch (e) { stopped = `${done.length ? " Stopped at " : ""}${r.sr.short_name}: ${e.message}`; break; }
+        }
+        if (done.length) {
+          const sv = done[0].sv, nowAt = Date.now();
+          msg = `Opened signups for ${done.length} series: ${done.map(d => d.name).join(", ")}.` + (Date.parse(sv.open) <= nowAt ? " They are open to everyone now: the open-to-everyone time has already passed (times are Eastern)."
+            : Date.parse(sv.keep) <= nowAt ? ` Keep-your-number week is on; they open to everyone ${day(sv.open)}.` : ` Nobody can sign up until ${day(sv.keep)}.`) + (stopped ? ` ${stopped}` : "");
+          if (!stopped) v = null;
+        } else msg = stopped || "Nothing was opened.";
+        rows = await load();
+      }
+    }
+    return signupsAllPage(user, rows, msg, v);
   }
   if ((m = path.match(/^\/([a-z0-9-]+)\/signups(\.csv)?$/))) {
     let sr = await getSeries(db, m[1]);
@@ -2315,7 +2378,7 @@ const site = {
         const r = await helpRoute(request, env, db, url, path, user);
         if (r) return r;
       }
-      if (path === `${BASE}/signup` || /\/signups(\.csv)?$/.test(path)) {
+      if (path === `${BASE}/signup` || path === `${BASE}/signup/all` || /\/signups(\.csv)?$/.test(path)) {
         const r = await signupRoutes(request, env, db, url, path, user);
         if (r) return r;
       }
