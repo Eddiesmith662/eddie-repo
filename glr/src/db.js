@@ -157,7 +157,7 @@ const ADDED = [
   ["series", "teams", "INTEGER NOT NULL DEFAULT 0"], ["series", "hook_teams", "TEXT NOT NULL DEFAULT ''"],   // team points (the Warrior series only): an admin turns it on, on Edit series
   ["results", "orig_cust_id", "INTEGER"],
   ["overlay_keys", "kind", "TEXT NOT NULL DEFAULT 'overlay'"],
-  ["schedule", "layout", "TEXT NOT NULL DEFAULT ''"], ["schedule", "season", "INTEGER"], ["schedule", "length", "TEXT NOT NULL DEFAULT ''"],
+  ["schedule", "layout", "TEXT NOT NULL DEFAULT ''"], ["schedule", "season", "INTEGER"], ["seasons", "missed_up", "INTEGER NOT NULL DEFAULT 0"], ["schedule", "length", "TEXT NOT NULL DEFAULT ''"],
   ["events", "official_at", "TEXT"], ["events", "official_by", "TEXT"], ["events", "discord", "TEXT NOT NULL DEFAULT '{}'"],
   ["results", "car_class", "TEXT NOT NULL DEFAULT ''"], ["results", "class_pos", "INTEGER"],
   ["results", "class_interval_ms", "INTEGER"], ["results", "class_laps_down", "INTEGER"],
@@ -236,19 +236,24 @@ export async function importEvent(db, ev, by = "") {
   // hasn't seen takes it over, and only with a race newer than the series' latest: a late upload from the season that
   // just ended, or an old season's file, must not swallow the upcoming one.
   const ph = ev.season.id && ev.league.id ? firstSeasonId(ev.league.id) : 0;
-  const adopt = ph && !(await db.prepare(`SELECT 1 AS x FROM seasons WHERE id = ?`).bind(ev.season.id).first())
+  const fresh = ph && !(await db.prepare(`SELECT 1 AS x FROM seasons WHERE id = ?`).bind(ev.season.id).first())
     && !(await db.prepare(`SELECT 1 AS x FROM events WHERE series_id = ? AND start_time > ? LIMIT 1`).bind(ev.league.id, when).first());
+  // The schedule decides (Dec 21, 2026). An exhibition or test season run in iRacing before the real one would
+  // otherwise take the upcoming season, with its rules, teams and schedule. So when the upcoming season has races on
+  // its schedule, only a race within a day and a half of one of them is its first race; any other becomes a season of
+  // its own, marked so its race page can still say "This race starts ..." by hand. A series' very first race, and an
+  // upcoming season with nothing on its schedule, take over as before.
+  const up = fresh ? await upcomingFor(db, ev.league.id, when) : null;
+  const raced = up && up.lines && !up.match && await db.prepare(`SELECT 1 AS x FROM events WHERE series_id = ? AND season_id > 0 LIMIT 1`).bind(ev.league.id).first();
+  const adopt = fresh && !raced, tookOver = adopt && up ? up.name : "", missedUpcoming = raced ? up.name : "";
+  if (raced) st.push(db.prepare(`UPDATE seasons SET missed_up = 1 WHERE id = ?`).bind(ev.season.id));
   if (adopt) {
     // Schedule lines follow (Dec 2026, when lines got a season of their own): the upcoming season's lines become this
     // season's, and so do lines still to be run from this race on that sit in an older season (a schedule pasted while
     // the season box showed the season that was ending), as they did when the Schedule tab sorted lines by date alone.
     st.push(db.prepare(`UPDATE schedule SET season = ?1 WHERE series_id = ?2 AND (season = ?3 OR (season IS NOT NULL AND subsession_id IS NULL AND starts_at >= ?4))`)
       .bind(ev.season.id, ev.league.id, ph, new Date(Date.parse(when) - 36 * 3600e3).toISOString()));
-    st.push(db.prepare(`UPDATE season_rules SET season_id = ?1 WHERE season_id = ?2 AND NOT EXISTS (SELECT 1 FROM season_rules WHERE season_id = ?1)`).bind(ev.season.id, ph));
-    st.push(db.prepare(`UPDATE teams SET season_id = ?1 WHERE season_id = ?2`).bind(ev.season.id, ph));
-    st.push(db.prepare(`UPDATE events SET season_id = ?1 WHERE season_id = ?2`).bind(ev.season.id, ph));   // a race put in it by hand (Add to a season)
-    st.push(db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(ph));
-    st.push(db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(ph));
+    st.push(...takeOver(db, ev.season.id, ph));
   }
   st.push(db.prepare(`INSERT INTO events (subsession_id, series_id, season_id, track, start_time, laps, cautions, caution_laps,
         lead_changes, sof, source, uploaded_at, uploaded_by, status, official_at, official_by)
@@ -296,7 +301,47 @@ export async function importEvent(db, ev, by = "") {
   await rcSync(db, ev.subsessionId);           // race control's points penalties made before the results came in
   return { subsessionId: ev.subsessionId, drivers: seen.size, results: race.results.length, fixesCleared: fixes,
            nowOfficial: status === "official" && (!before || before.status !== "official"), wasOfficial: !!before && before.status === "official",
-           sessions: ev.sessions.map(s => s.name) };
+           sessions: ev.sessions.map(s => s.name), tookOver, missedUpcoming };
+}
+
+// the upcoming season's rules, teams and races (one sent by the overlay, or put in it by hand) become the new season's
+function takeOver(db, seasonId, ph) {
+  return [
+    db.prepare(`UPDATE season_rules SET season_id = ?1 WHERE season_id = ?2 AND NOT EXISTS (SELECT 1 FROM season_rules WHERE season_id = ?1)`).bind(seasonId, ph),
+    db.prepare(`UPDATE teams SET season_id = ?1 WHERE season_id = ?2`).bind(seasonId, ph),
+    db.prepare(`UPDATE events SET season_id = ?1 WHERE season_id = ?2`).bind(seasonId, ph),
+    db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(ph),
+    db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(ph),
+  ];
+}
+
+// A series' upcoming season as a results file or the overlay meets it: its name, how many races are on its schedule,
+// and whether a race starting at `when` is one of them (within a day and a half, as results join schedule lines).
+export async function upcomingFor(db, seriesId, when) {
+  const up = await db.prepare(`SELECT id, name FROM seasons WHERE id = ? AND series_id = ?`).bind(firstSeasonId(seriesId), seriesId).first();
+  if (!up) return null;
+  const lines = (await listSchedule(db, seriesId)).filter(r => r.season_id === up.id), t = Date.parse(when);
+  return { ...up, lines: lines.length, match: lines.some(r => Math.abs(Date.parse(r.starts_at) - t) < 36 * 3600e3) };
+}
+
+/*
+ * "This race starts <the upcoming season>" (race page, Manage this race): the takeover done by hand, for a season
+ * opener the schedule rule didn't recognise (run on another night than the schedule said). Only for a race in a season
+ * that arrived while an upcoming season was waiting and didn't match its schedule.
+ */
+export async function startUpcomingWith(db, sub) {
+  await ensureSchema(db);
+  const e = await db.prepare(`SELECT e.series_id, e.season_id, se.name, se.missed_up, (SELECT MIN(start_time) FROM events x WHERE x.season_id = e.season_id) AS first
+      FROM events e JOIN seasons se ON se.id = e.season_id WHERE e.subsession_id = ?`).bind(sub).first();
+  const up = e ? await upcomingSeason(db, e.series_id) : null;
+  if (!e || !e.missed_up || !up) throw new Error("This race's season can't start an upcoming season.");
+  await db.batch([
+    db.prepare(`UPDATE schedule SET season = ?1 WHERE series_id = ?2 AND (season = ?3 OR (season IS NOT NULL AND subsession_id IS NULL AND starts_at >= ?4))`)
+      .bind(e.season_id, e.series_id, up.id, new Date(Date.parse(e.first) - 36 * 3600e3).toISOString()),
+    ...takeOver(db, e.season_id, up.id),
+    db.prepare(`UPDATE seasons SET missed_up = 0 WHERE id = ?`).bind(e.season_id),
+  ]);
+  return { season: e.name, was: up.name };
 }
 
 const SERIES_COLS = `sr.id AS series_id, sr.name AS series_name, sr.short_name, sr.slug`;
@@ -397,8 +442,10 @@ export async function setEventSeason(db, sub, seasonId) {
 // The upcoming season (added ahead of time, no races yet) comes last and is marked, so pages open on the season being raced.
 export async function seasonsOf(db, seriesId) {
   await ensureSchema(db);
-  return (await db.prepare(`SELECT se.id, se.name, COUNT(e.subsession_id) AS races, MAX(e.start_time) AS last
-      FROM seasons se LEFT JOIN events e ON e.season_id = se.id WHERE se.series_id = ? GROUP BY se.id ORDER BY (se.id < 0), last DESC`).bind(seriesId).all()).results
+  // (an upcoming season with races in it, sent by the overlay on opening night, sorts by its races like any other,
+  // so it's the season that opens by default)
+  return (await db.prepare(`SELECT se.id, se.name, se.missed_up, COUNT(e.subsession_id) AS races, MAX(e.start_time) AS last
+      FROM seasons se LEFT JOIN events e ON e.season_id = se.id WHERE se.series_id = ? GROUP BY se.id ORDER BY (se.id < 0 AND COUNT(e.subsession_id) = 0), last DESC`).bind(seriesId).all()).results
     .map(se => se.id < 0 ? { ...se, upcoming: true } : se);
 }
 
@@ -429,6 +476,7 @@ export async function removeUpcomingSeason(db, seriesId) {
   if (!had) throw new Error("This series has no upcoming season.");
   const other = await db.prepare(`SELECT 1 AS x FROM seasons WHERE series_id = ? AND id <> ? LIMIT 1`).bind(seriesId, had.id).first();
   if (!other) throw new Error("This is the series' only season, so it stays. You can rename it.");
+  if (await db.prepare(`SELECT 1 AS x FROM events WHERE season_id = ? LIMIT 1`).bind(had.id).first()) throw new Error(`${had.name} already has a race in it, so it stays. It takes iRacing's name when that race's iRacing results file is uploaded.`);
   await db.batch([
     db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(had.id),
     db.prepare(`DELETE FROM teams WHERE season_id = ?`).bind(had.id),
@@ -766,8 +814,13 @@ export async function importOverlay(db, ev, by) {
   if (had && (had.source !== "overlay" || had.status === "official")) return { ok: true, skipped: true, series: sr.short_name, message: "Official results for this race are already on the site." };
   const cur = had && had.season_id ? { season_id: had.season_id }
     : await db.prepare(`SELECT season_id FROM events WHERE series_id = ? AND season_id IS NOT NULL ORDER BY start_time DESC LIMIT 1`).bind(sr.id).first();
-  const r = await importEvent(db, { ...ev, league: { id: sr.id, name: sr.name }, season: { id: cur ? cur.season_id : null, name: "" } }, by);
-  return { ok: true, ...r, series: sr.short_name, replaced: !!had };
+  // Opening night (Dec 21, 2026): the overlay's results carry no iRacing season, so a new season's first race used to
+  // join last season's standings until its iRacing file was uploaded. A race that's on the upcoming season's schedule
+  // goes into the upcoming season, with the rules prepared for it; the iRacing file takes it over from there.
+  const up = had && had.season_id ? null : await upcomingFor(db, sr.id, ev.startTime || new Date().toISOString());
+  const season = up && up.lines && up.match ? up.id : cur ? cur.season_id : null;
+  const r = await importEvent(db, { ...ev, league: { id: sr.id, name: sr.name }, season: { id: season, name: "" } }, by);
+  return { ok: true, ...r, series: sr.short_name, replaced: !!had, upcoming: up && season === up.id ? up.name : "" };
 }
 
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");

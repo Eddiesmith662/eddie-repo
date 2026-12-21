@@ -48,7 +48,7 @@ import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } 
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds, notBack, clearRole } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -361,12 +361,18 @@ function fixesHtml(fixes) {
       <td style="white-space:normal">${esc(f.reason)}</td><td>${day(f.created_at)}</td></tr>`).join("") + `</table></div>`;
 }
 
+const seasonNote = (r, ev) => r.tookOver ? `. It's the first race of a new iRacing season, which took over ${r.tookOver}${ev.season && ev.season.name ? ` as ${ev.season.name}` : ""}` : r.missedUpcoming ? `. It's from a new iRacing season that isn't on ${r.missedUpcoming}'s schedule, so it's a season of its own${ev.season && ev.season.name ? ` (${ev.season.name})` : ""}` : "";
 function officialsPanel(ev, msg, seasons = []) {
   const race = (ev.sessions.race || []).slice().sort((a, b) => a.finish_pos - b.finish_pos);
   if (!race.length) return "";
   const D = race.map(r => ({ id: r.cust_id, t: `P${r.finish_pos} #${r.car_number} ${r.name}`, pos: r.finish_pos, laps: r.laps, led: r.laps_led, inc: r.incidents, st: r.reason_out, pts: r.league_points }));
   const n = (name, label, extra = "") => `<label>${label}<br><input type="number" name="${name}" id="fx_${name}" ${extra}></label>`;
-  return `<h2 id="fix">Manage this race</h2>${msg ? `<div class="msg ${/^(Fixed|Marked|Added)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>` : ""}
+  // a season that arrived while an upcoming season was waiting, and wasn't on its schedule: say so, with the by-hand takeover
+  const upS = seasons.find(x => x.upcoming), mine = seasons.find(x => x.id === ev.season_id);
+  const starts = upS && mine && mine.missed_up ? `<fieldset><legend>Is this the start of ${esc(upS.name)}?</legend><form method="post" action="#fix" onsubmit="return confirm('Make ${esc(String(mine.name).replace(/['"\\]/g, ""))} the season that was prepared as ${esc(String(upS.name).replace(/['"\\]/g, ""))}? Its rules, teams and schedule move to it. This cannot be undone from the site.')"><input type="hidden" name="action" value="starts">
+    <p class="tag" style="white-space:normal">${esc(mine.name)} is a new iRacing season that arrived while <b>${esc(upS.name)}</b> was waiting, and this race wasn't on ${esc(upS.name)}'s schedule (within a day and a half of one of its races), so the site kept them apart. If it was an exhibition or a test, leave it. If it really is the first race of ${esc(upS.name)}, press the button: ${esc(mine.name)} gets the rules, teams and schedule prepared for it.</p>
+    <p><button class="btn ghost">This race starts ${esc(upS.name)}</button></p></form></fieldset>` : "";
+  return `<h2 id="fix">Manage this race</h2>${msg ? `<div class="msg ${/^(Fixed|Marked|Added|Done)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>` : ""}${starts}
   ${ev.series_id && !ev.season_id && seasons.length ? `<fieldset><legend>Add to a season</legend><form method="post" action="#fix"><input type="hidden" name="action" value="season">
     <p class="tag">This race was run outside the series' season in iRacing, so it's listed under Other races and doesn't count in the standings. Add it to a season to count it like any other race. Uploading the results file again won't take it back out.</p>
     <label for="se_id">Season</label><select id="se_id" name="season">${seasons.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>
@@ -820,7 +826,8 @@ function directorPage(sr, seasons, user, { provisional = [], protests = [], queu
   const S = `${BASE}/${esc(sr.slug)}`;
   let body = seriesTabs(sr, "director", seasons, seasonId, user);
   body += `<p class="tag">Only this series' Series Directors and Admins see this tab.</p>${msg ? `<p class="ok">${esc(msg)}</p>` : ""}<h2>Needs attention</h2>`;
-  const todo = [];
+  const todo = [], waitingUp = seasons.find(se => se.upcoming);
+  for (const se of waitingUp ? seasons.filter(x => x.missed_up) : []) todo.push(`<li><b>${esc(se.name)} is a new iRacing season that wasn't on ${esc(waitingUp.name)}'s schedule</b>, so the site kept it as a season of its own and ${esc(waitingUp.name)} is still waiting. If it was an exhibition or a test, nothing to do. If it's really the start of ${esc(waitingUp.name)}, open <a href="${S}?season=${se.id}">its race</a> and press <b>This race starts ${esc(waitingUp.name)}</b> (Manage this race, at the bottom).</li>`);
   if (missed.length) todo.push(`<li><b>${missed.length} scheduled race${missed.length === 1 ? " has" : "s have"} no results</b> on the site yet. Upload the iRacing results file (or, if the race didn't run, remove it from the <a href="${S}/schedule">schedule</a>):<ul>${missed.map(r =>
     `<li>${day(r.starts_at)} · ${esc(r.track)}</li>`).join("")}</ul></li>`);
   // the points check (pointscheck.js): races scoring nothing, a season that will hit that, and a table that has
@@ -1508,7 +1515,7 @@ async function upload(request, env, user) {
   try {
     const r = await importEvent(env.DB, ev, `discord:${user.id}:${user.name}`);
     await logChange(env.DB, { by: `discord:${user.id}:${user.name}`, seriesId: ev.league.id, sub: r.subsessionId, kind: "upload",
-      summary: `Results uploaded: ${ev.track}${had ? " (replaced the earlier upload)" : ""}${r.fixesCleared ? `, ${r.fixesCleared} fix${r.fixesCleared === 1 ? "" : "es"} cleared` : ""}` });
+      summary: `Results uploaded: ${ev.track}${had ? " (replaced the earlier upload)" : ""}${r.fixesCleared ? `, ${r.fixesCleared} fix${r.fixesCleared === 1 ? "" : "es"} cleared` : ""}${seasonNote(r, ev)}` });
     const origin = new URL(request.url).origin;
     const posts = r.nowOfficial ? await postOfficial(env.DB, r.subsessionId, origin) : 0;
     if (r.wasOfficial) await updatePosted(env.DB, r.subsessionId, origin);
@@ -2405,7 +2412,7 @@ const site = {
         const had = await getEvent(db, ev.subsessionId || 0);
         try {
           const by = `import:${key.id}:${key.name}`, r = await importEvent(db, ev, by);
-          await logChange(db, { by, seriesId: ev.league.id, sub: r.subsessionId, kind: "upload", summary: `Results imported from iRacing: ${ev.track}${had ? " (replaced the earlier copy)" : ""}` });
+          await logChange(db, { by, seriesId: ev.league.id, sub: r.subsessionId, kind: "upload", summary: `Results imported from iRacing: ${ev.track}${had ? " (replaced the earlier copy)" : ""}${seasonNote(r, ev)}` });
           return cj({ ok: true, subsessionId: r.subsessionId, track: ev.track, drivers: r.results, replaced: !!had });
         } catch (e) { return cj({ ok: false, error: e.message }, 400); }
       }
@@ -2857,6 +2864,15 @@ const site = {
             await deleteEvent(db, sub);
             return Response.redirect(`${url.origin}${BASE}/${ev.slug || ""}`, 303);
           }
+          if (f.get("action") === "starts") {
+            try {
+              const t = await startUpcomingWith(db, sub);
+              await logChange(db, { by: who, seriesId: ev.series_id, sub, kind: "series", summary: `${t.season} made the season prepared as ${t.was}, by hand: its rules, teams and schedule moved to it (${ev.track}, ${day(ev.start_time)})` });
+              msg = `Done: ${t.season} is the season that was prepared as ${t.was}. Its rules, teams and schedule are on it now.`;
+            } catch (e) { msg = e.message; }
+            ev = await getEvent(db, sub);
+            return resultPage(ev, user, { fixes: await listFixes(db, sub), edit, msg, score: await raceScore(db, ev), seasons: edit && ev.series_id ? await seasonsOf(db, ev.series_id) : [] });
+          }
           if (f.get("action") === "season") {
             try {
               const name = await setEventSeason(db, sub, Number(f.get("season")));
@@ -2864,7 +2880,7 @@ const site = {
               msg = `Added to ${name}. It counts in the standings now.`;
             } catch (e) { msg = e.message; }
             ev = await getEvent(db, sub);
-            return resultPage(ev, user, { fixes: await listFixes(db, sub), edit, msg, score: await raceScore(db, ev), seasons: edit && ev.series_id && !ev.season_id ? await seasonsOf(db, ev.series_id) : [] });
+            return resultPage(ev, user, { fixes: await listFixes(db, sub), edit, msg, score: await raceScore(db, ev), seasons: edit && ev.series_id ? await seasonsOf(db, ev.series_id) : [] });
           }
           if (f.get("action") === "official") {
             if (await markOfficial(db, sub, who)) {
@@ -2874,7 +2890,7 @@ const site = {
               kick();
             }
             ev = await getEvent(db, sub);
-            return resultPage(ev, user, { fixes: await listFixes(db, sub), edit, msg, score: await raceScore(db, ev), seasons: edit && ev.series_id && !ev.season_id ? await seasonsOf(db, ev.series_id) : [] });
+            return resultPage(ev, user, { fixes: await listFixes(db, sub), edit, msg, score: await raceScore(db, ev), seasons: edit && ev.series_id ? await seasonsOf(db, ev.series_id) : [] });
           }
           try {
             const cust = Number(f.get("cust")), change = await fixResult(db, sub, cust, { finish_pos: f.get("finish_pos"), laps: f.get("laps"), laps_led: f.get("laps_led"),
@@ -2891,7 +2907,7 @@ const site = {
             }
           } catch (e) { msg = e.message; }
         }
-        return resultPage(ev, user, { fixes: await listFixes(db, sub), edit, msg, score: await raceScore(db, ev), seasons: edit && ev.series_id && !ev.season_id ? await seasonsOf(db, ev.series_id) : [] });
+        return resultPage(ev, user, { fixes: await listFixes(db, sub), edit, msg, score: await raceScore(db, ev), seasons: edit && ev.series_id ? await seasonsOf(db, ev.series_id) : [] });
       }
       if ((m = path.match(/^\/logo\/(\d+)$/))) {
         const a = await getLogo(db, Number(m[1]));
