@@ -2016,7 +2016,7 @@ tr.bed label{font-size:12px;color:var(--dim)}tr.bed select{display:block;margin-
 const bcShow = sh => `<b>${esc(sh.sr.short_name)}</b> · ${esc(sh.track)}${sh.layout ? ` (${esc(sh.layout)})` : ""}`;
 const bcWho = c => !c ? `<span class="tag">—</span>` : c.open ? `<span class="bopen">Open</span>${c.outName ? ` <span class="tag">${esc(c.outName)} is out</span>` : ""}` : `${esc(c.name)}${c.sub ? `<span class="bsub">sub</span>` : ""}`;
 
-function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [], setup = null } = {}) {
+function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [], setup = null, peopleNote = "" } = {}) {
   const me = String(user.id), boss = !!user.overlord, hid = (a, o = {}) => `<input type="hidden" name="action" value="${a}">${Object.entries(o).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("")}`;
   const roleName = r => r === "producer" ? "GLR Producer" : "GLR Announcer", pick = (role, cur = "") => people.filter(p => p[role] || p.id === cur).map(p => `<option value="${esc(p.id)}"${p.id === cur ? " selected" : ""}>${esc(p.name)}</option>`).join("");
   let body = BC_CSS + `<h1>Broadcast</h1><p class="sub">Who produces and announces each broadcast race. Take a season seat and you're on every race of that season; if you have to miss a night, say so here and someone can cover it.</p>`;
@@ -2040,6 +2040,7 @@ function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [],
   body += `<h2 id="seats">Season seats</h2><p class="tag" style="white-space:normal">${open ? "<b>Seats are open:</b> take an empty one and you're on every race of that season. First come, first served." : "<b>Seats aren't open for taking right now.</b> The site owner opens them before a season."}
     The Producer seat needs the GLR Producer role and the announcer seats need GLR Announcer.</p>`;
   if (boss) body += `<form method="post" style="margin:6px 0">${hid(open ? "claim_close" : "claim_open")}<button class="btn${open ? " ghost" : ""}">${open ? "Close season seats" : "Open season seats"}</button> <span class="tag">${open ? "Broadcasters can take empty seats now." : "Nobody can take a seat until you open them. You can still fill them yourself."}</span></form>`;
+  if (boss && peopleNote) body += `<p class="tag" style="white-space:normal">${esc(peopleNote)} Someone you put in a seat sees this page once they sign in to GLR HUB.</p>`;
   body += b.series.length ? `<div class="bcs">` + b.series.map(({ sr, seasons }) => `<div class="bc"><h3>${esc(sr.short_name)}</h3><span class="tag">${RACE_DAYS.includes(sr.race_day) ? `${sr.race_day} nights · ` : ""}${Number(sr.show_len) || 1.5} hr shows</span>` +
       (seasons.length ? seasons.map(se => `<div class="ssn">${esc(se.name)}${se.upcoming ? " (upcoming)" : ""}</div>` + SEATS.map(s => { const c = se.seats[s.key], ids = { series: sr.id, season: se.id, seat: s.key };
         return `<div class="seat"><span class="sl">${s.label}</span><span class="sn">${c ? esc(c.name) : `<span class="bopen">Open</span>`}</span>` +
@@ -2817,10 +2818,22 @@ const site = {
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/broadcast`, 302);
         if (!user.crew && !user.admin) return notFound("The Broadcast page is for the broadcast crew: people with the GLR Producer or GLR Announcer role in Discord. If you just got the role, sign out and in again.", user);
         const by = `discord:${user.id}:${user.name}`, boss = !!user.overlord;
-        // who can be put in a seat: everyone the site has seen with either role (it reads roles when a person signs in)
-        const crewPeople = async () => { const pr = await getSetting(db, "producer_role"), an = await getSetting(db, "announcer_role"), roles = await accountRoles(db);
-          return (await listAccounts(db)).map(a => ({ id: a.discord_id, name: a.name || a.discord_id, producer: !!pr && (roles.get(a.discord_id) || []).includes(pr), announcer: !!an && (roles.get(a.discord_id) || []).includes(an) }))
-            .filter(p => p.producer || p.announcer).sort((x, y) => x.name.localeCompare(y.name)); };
+        // Who can be put in a seat: everyone in the GLR Discord with either role. The site only learns a person's roles
+        // when they use the site, so right after the announcer role was saved the lists were empty (Dec 22, 2026). The
+        // bot's member list knows everyone, whether or not they've ever signed in; it's asked at most every 10 minutes.
+        // If Discord can't be asked, the lists fall back to people the site has seen with a role.
+        let peopleNote = "";
+        const crewPeople = async () => { const pr = await getSetting(db, "producer_role"), an = await getSetting(db, "announcer_role"), roles = await accountRoles(db), by = new Map();
+          for (const a of await listAccounts(db)) { const r = roles.get(a.discord_id) || [], p = { id: a.discord_id, name: a.name || a.discord_id, producer: !!pr && r.includes(pr), announcer: !!an && r.includes(an) }; if (p.producer || p.announcer) by.set(p.id, p); }
+          let saved = null; try { saved = JSON.parse(await getSetting(db, "bc_people") || "null"); } catch {}
+          if (!(saved && saved.pr === pr && saved.an === an && Date.now() - saved.at < 10 * 60e3)) {
+            const m = botConfigured(env) ? await listMembers(env) : { ok: false, error: "The site's Discord bot isn't set up, so the lists only have people the site has seen sign in with a role." };
+            if (m.ok) { saved = { at: Date.now(), pr, an, list: m.members.map(x => ({ id: x.id, name: x.name, producer: !!pr && x.roles.includes(pr), announcer: !!an && x.roles.includes(an) })).filter(p => p.producer || p.announcer) };
+              await setSetting(db, "bc_people", JSON.stringify(saved)); }
+            else { saved = null; peopleNote = `${m.error} The lists only have people the site has seen sign in with a role.`; }
+          }
+          if (saved) { by.clear(); for (const p of saved.list) by.set(p.id, p); peopleNote = `The lists have everyone in the GLR Discord with the GLR Producer or GLR Announcer role (${saved.list.length}), read from Discord ${Math.max(0, Math.round((Date.now() - saved.at) / 60e3))} min ago.`; }
+          return [...by.values()].sort((x, y) => x.name.localeCompare(y.name)); };
         let msg = "";
         if (request.method === "POST") {
           if (!sameOrigin(request, url)) return notFound("Use the Broadcast page.", user);
@@ -2865,7 +2878,8 @@ const site = {
             else msg = "Nothing to do.";
           } catch (e) { msg = e.message; }
         }
-        return broadcastPage(user, await board(db), msg, { can: await crewRoles(db, user), open: await seatsOpen(db), people: boss ? await crewPeople() : [],
+        const bcPeople = boss ? await crewPeople() : [];
+        return broadcastPage(user, await board(db), msg, { can: await crewRoles(db, user), open: await seatsOpen(db), people: bcPeople, peopleNote,
           setup: boss ? { announcer: await getSetting(db, "announcer_role") || "", producer: !!(await getSetting(db, "producer_role")), hook: !!(await getSetting(db, "bc_hook")) } : null });
       }
       if (path === `${BASE}/registrations`) {

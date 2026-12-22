@@ -213,3 +213,37 @@ test("set-up and Edit series: the announcer role, the crew channel, which series
   assert.match(plain((await s.page("/broadcast")).html), /No series is marked as broadcast yet\./);
   assert.match(plain((await s.page("/history")).html), /No longer marked as broadcast/);
 });
+
+test("the seat lists come from Discord's member list, so they have people who haven't used the site since the role was saved", async () => {
+  // Live, Dec 22, 2026: right after the announcer role was saved the lists had no announcers, because the site only
+  // learns a person's roles when they use the site.
+  const s = await setup();
+  const real = globalThis.fetch;
+  let asked = 0, members = [{ user: { id: "900000050", username: "newvoice" }, nick: "New Voice", roles: [AN] }, { user: { id: "900000051", username: "desk" }, nick: "Desk Hand", roles: [PR] },
+    { user: { id: "900000052", username: "fan" }, nick: "Just A Fan", roles: [] }, { user: { id: "900000053", username: "bot", bot: true }, roles: [AN] }];
+  globalThis.fetch = async (u, init = {}) => {
+    if (((init.headers && init.headers.authorization) || "").startsWith("Bot ") && String(u).includes("/guilds/g/members?")) { asked++; return new Response(JSON.stringify(members), { headers: { "content-type": "application/json" } }); }
+    return real(u, init);
+  };
+  s.env.DISCORD_BOT_TOKEN = "good-token";
+  await as(s, OWNER);
+  const html = (await s.page("/broadcast")).html;
+  assert.match(plain(html), /The lists have everyone in the GLR Discord with the GLR Producer or GLR Announcer role \(2\), read from Discord 0 min ago\./);
+  assert.match(html, /<option value="900000050">New Voice<\/option>/);            // never signed in, and still listed for the announcer seats
+  assert.match(html, /<option value="900000051">Desk Hand<\/option>/);
+  assert.doesNotMatch(html, /Just A Fan|900000053/);
+  // someone who has never signed in can be given a seat
+  assert.match(await act(s, OWNER, { action: "set", ...SEAT("ann1"), who: "900000050" }), /Saved: New Voice has the Announcer 1 seat/);
+  assert.match(await act(s, OWNER, { action: "set", ...SEAT("ann2"), who: "900000052" }), /Pick someone from the list\./);       // not crew
+  // Discord is asked once, not on every page
+  await s.page("/broadcast"); await s.page("/broadcast");
+  assert.equal(asked, 1);
+  // if Discord can't be asked, the lists fall back to people the site has seen, and the page says so
+  s.DB.raw.prepare("DELETE FROM site_settings WHERE key = 'bc_people'").run();
+  members = null;
+  globalThis.fetch = async (u, init = {}) => ((init.headers && init.headers.authorization) || "").startsWith("Bot ") && String(u).includes("/guilds/g/members?") ? new Response("{}", { status: 403 }) : real(u, init);
+  const back = (await s.page("/broadcast")).html;
+  assert.match(plain(back), /Switch on Server Members Intent.*The lists only have people the site has seen sign in with a role\./);
+  assert.match(back, /<option value="900000001">Pat Producer<\/option>/);
+  assert.doesNotMatch(back, /<option value="900000050">/);
+});
