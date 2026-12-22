@@ -100,6 +100,8 @@ const SCHEMA = [
      roles_at TEXT, roles_error TEXT NOT NULL DEFAULT '', roles_retry INTEGER NOT NULL DEFAULT 0, roles_tries INTEGER NOT NULL DEFAULT 0)`,
   // step 4 of driver onboarding (Dec 2026): a Series Director took the series' Discord role off one of last season's
   // drivers who didn't sign up again (signups.js, clearRole)
+  // held numbers a Series Director released for one season's signups (Signups and car numbers)
+  `CREATE TABLE IF NOT EXISTS hold_releases (round_id INTEGER NOT NULL, number TEXT NOT NULL, name TEXT, at TEXT, by TEXT, PRIMARY KEY (round_id, number))`,
   `CREATE TABLE IF NOT EXISTS role_clears (round_id INTEGER NOT NULL, cust_id INTEGER NOT NULL, series_id INTEGER NOT NULL, at TEXT NOT NULL, by TEXT,
      ok INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', PRIMARY KEY (round_id, cust_id))`,
   `CREATE TABLE IF NOT EXISTS picture_reads (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, discord_id TEXT NOT NULL, series_id INTEGER, races INTEGER NOT NULL DEFAULT 0)`,

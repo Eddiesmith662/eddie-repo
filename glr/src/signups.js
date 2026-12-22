@@ -91,7 +91,7 @@ export async function closeRound(db, roundId, closed) {
 // Returns byCust: cust -> { number, mine, holder } and byNumber: number -> { cust, name }.
 export async function holds(db, round) {
   const byCust = new Map(), byNumber = new Map();
-  if (!round || !round.from_season) return { byCust, byNumber };
+  if (!round || !round.from_season) return { byCust, byNumber, released: [] };
   const rows = (await db.prepare(`SELECT r.cust_id, r.name, r.car_number, e.start_time FROM results r JOIN events e ON e.subsession_id = r.subsession_id
     WHERE e.season_id = ? AND r.session = 'race' ORDER BY e.start_time`).bind(round.from_season).all()).results;
   const d = new Map();
@@ -106,8 +106,29 @@ export async function holds(db, round) {
     const c = { cust: x.cust, name: x.name, races: x.counts.get(x.number), last: x.last }, h = byNumber.get(x.number);
     if (!h || c.races > h.races || (c.races === h.races && (c.last > h.last || (c.last === h.last && c.cust < h.cust)))) byNumber.set(x.number, c);
   }
-  for (const x of d.values()) { const h = byNumber.get(x.number); byCust.set(x.cust, { number: x.number, mine: h.cust === x.cust, holder: h.name }); }
-  return { byCust, byNumber };
+  // Numbers a Series Director released for this season's signups (Warrior, Dec 21, 2026: #22 was held for "RC", the
+  // name one overlay race gave a driver who ran it three times, when it belonged to the driver who ran it once). A
+  // released number isn't held for anyone: the director can give it out by hand this week, and it's first come, first
+  // served once signups open to everyone. The drivers who ran it are told so, and pick a number like anyone else.
+  const freed = new Map((await db.prepare(`SELECT number, name FROM hold_releases WHERE round_id = ?`).bind(round.id).all()).results.map(r => [r.number, r.name]));
+  for (const x of d.values()) { const h = byNumber.get(x.number); byCust.set(x.cust, freed.has(x.number) ? { number: x.number, mine: false, holder: "", released: true } : { number: x.number, mine: h.cust === x.cust, holder: h.name }); }
+  const released = [...freed].filter(([n]) => byNumber.has(n)).map(([number, name]) => ({ number, name: name || byNumber.get(number).name }));
+  for (const n of freed.keys()) byNumber.delete(n);
+  return { byCust, byNumber, released };
+}
+
+// release a held number for this round, or put the hold back. Returns { number, name } (who it was, or is, held for).
+export async function releaseHold(db, round, number, by) {
+  const num = cleanNumber(number), h = (await holds(db, round)).byNumber.get(num);
+  if (!h) throw new Error(`#${num} isn't held for anyone.`);
+  await db.prepare(`INSERT OR IGNORE INTO hold_releases (round_id, number, name, at, by) VALUES (?, ?, ?, ?, ?)`).bind(round.id, num, h.name, nowIso(), by).run();
+  return { number: num, name: h.name };
+}
+export async function restoreHold(db, round, number) {
+  const num = cleanNumber(number), was = await db.prepare(`SELECT name FROM hold_releases WHERE round_id = ? AND number = ?`).bind(round.id, num).first();
+  if (!was) throw new Error(`#${num} wasn't released.`);
+  await db.prepare(`DELETE FROM hold_releases WHERE round_id = ? AND number = ?`).bind(round.id, num).run();
+  return { number: num, name: was.name };
 }
 
 export async function listSignups(db, roundId) {

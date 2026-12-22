@@ -45,7 +45,7 @@
 import { latestRelease } from "./release.js";
 import { systemPrompt, cleanTurns, askClaude, HELP_PER_DAY } from "./help.js";
 import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } from "./schedule-picture.js";
-import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
+import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, releaseHold, restoreHold, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds, notBack, clearRole } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
 import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
@@ -1975,7 +1975,7 @@ function signupPage(user, cards, { msgs = [], same = "", pit = "", mustRegister 
     if (can && !(mine && mine.status === "approved")) {
       if (state === "keep" && !active) {
         if (hold && hold.mine) { pickable++; h += `<label class="chk"><input type="checkbox" name="s_${r.id}" value="1" checked> <span>Keep <b>#${esc(hold.number)}</b>, my number last season</span></label>` + signupExtras(c); }
-        else h += `<p class="tag">${hold ? `Last season you and ${esc(hold.holder)} both ran #${esc(hold.number)}, and it's held for ${esc(hold.holder)}, who ran it in more races.` : `You didn't race in ${esc(r.short_name)} last season, so there's no number to keep.`} You can pick a number when signups open to everyone.</p>`;
+        else h += `<p class="tag">${hold && hold.released ? `Last season you ran #${esc(hold.number)}. The Series Director has released that number, so it isn't held for anyone this week. Ask the Series Director if you want it.` : hold ? `Last season you and ${esc(hold.holder)} both ran #${esc(hold.number)}, and it's held for ${esc(hold.holder)}, who ran it in more races.` : `You didn't race in ${esc(r.short_name)} last season, so there's no number to keep.`} You can pick a number when signups open to everyone.</p>`;
       } else if (state === "open") {
         pickable++;
         h += `<div class="pick"><label class="chk" style="margin:0"><input type="checkbox" name="s_${r.id}" value="1"${c.ticked ? " checked" : ""}> <span>${active ? "Change my number to" : "Sign me up, with number"}</span></label>
@@ -2011,7 +2011,7 @@ function signupsAllPage(user, rows, msg = "", v = null) {
   return page("Open signups for every series", body, { user });
 }
 
-function signupsAdminPage(sr, user, { round, list = [], held = null, flags = null, msg = "", upcoming = null, away = [] } = {}) {
+function signupsAdminPage(sr, user, { round, list = [], held = null, flags = null, msg = "", upcoming = null, away = [], freed = [] } = {}) {
   const S = `${BASE}/${esc(sr.slug)}`, state = roundState(round), hid = (a, id) => `<input type="hidden" name="action" value="${a}">${id ? `<input type="hidden" name="id" value="${id}">` : ""}`;
   let body = seriesTabs(sr, "director", [], null, user) + SIGNUP_CSS + `<p class="crumb"><a href="${S}/director">Director</a> › Signups and car numbers</p>`;
   if (msg) body += `<div class="msg ${/^(Saved|Opened|Closed|Reopened|Approved|Declined|Released|Changed|Added|Given|Taken)/.test(msg) ? "ok" : "bad"}" id="top">${esc(msg)}</div>`;
@@ -2053,7 +2053,10 @@ function signupsAdminPage(sr, user, { round, list = [], held = null, flags = nul
     <td style="white-space:normal">${roleLine(x, "")}${x.role_want && !x.role_ok ? `<form method="post" style="display:inline">${hid("role", x.id)} <button class="link">Try again</button></form>` : ""}</td>
     <td><form method="post" style="display:inline-flex;gap:6px">${hid("number", x.id)}<input type="text" name="number" inputmode="numeric" maxlength="4" required style="width:70px"><button class="link">Change</button></form></td>
     <td><form method="post" onsubmit="return confirm('Release #${esc(x.number)}? ${esc(String(x.name).replace(/['"\\]/g, ""))} comes off the entry list and the number is free.')">${hid("release", x.id)}<button class="link">Release</button></form></td></tr>`).join("")}</table></div>`;
-  if (held && held.length) body += `<p class="tag nums"><b>Held for last season's drivers until ${when(round.open_at)}:</b> ${held.map(x => `#${esc(x.number)} ${esc(x.name)}`).join(", ")}</p>`;
+  const holdBtn = (act, x, label, ask) => `<form method="post" action="#holds" style="display:inline" onsubmit="return confirm('${ask}')">${hid(act)}<input type="hidden" name="number" value="${esc(x.number)}"><button class="link">${label}</button></form>`;
+  if (held && held.length) body += `<p class="tag nums" id="holds" style="white-space:normal"><b>Held for last season's drivers until ${when(round.open_at)}:</b> ${held.map(x => `#${esc(x.number)} ${esc(x.name)} ${holdBtn("hold_release", x, "Release", `Release #${esc(x.number)}? It is no longer held for anyone this season. You can give it to a driver now, and anyone can pick it once signups open to everyone.`)}`).join(", ")}</p>
+    <p class="tag" style="white-space:normal">A number is held for whoever ran it in the most races last season, under the name from their latest race. Release one that's held for the wrong driver, then sign the right driver up with it below.</p>`;
+  if (freed.length) body += `<p class="tag nums"${held && held.length ? "" : ' id="holds"'} style="white-space:normal"><b>Released by you, not held this season:</b> ${freed.map(x => `#${esc(x.number)} (was held for ${esc(x.name)}) ${holdBtn("hold_restore", x, "Put back", `Hold #${esc(x.number)} again?`)}`).join(", ")}</p>`;
 
   body += `<h2>Sign a driver up yourself</h2><form method="post">${hid("add")}<div class="grid"><label>iRacing ID<br><input type="number" name="cust" required min="1"></label>
     <label>Car number<br><input type="text" name="number" inputmode="numeric" maxlength="4" required style="width:90px"></label>
@@ -2227,6 +2230,12 @@ async function signupRoutes(request, env, db, url, path, user) {
           // the series' Discord role follows the decision: given on approval, taken off on a decline
           await wantRole(db, id, a === "approve" ? "give" : "take");
           msg = (a === "approve" ? `Approved ${s.name}, #${s.number}.` : `Declined ${s.name}. #${s.number} is free.`) + await roleReport(db, by, sr, s, await applySeriesRole(env, db, id, { manual: true }));
+        } else if (a === "hold_release") {
+          const h = await releaseHold(db, round, f.get("number"), by); await log(`Held number released: #${h.number}, was held for ${h.name} (${round.name})`);
+          msg = `Released #${h.number}: it's no longer held for ${h.name}. Sign a driver up with it below, or leave it for when signups open to everyone.`;
+        } else if (a === "hold_restore") {
+          const h = await restoreHold(db, round, f.get("number")); await log(`Held number put back: #${h.number}, held for ${h.name} again (${round.name})`);
+          msg = `Saved: #${h.number} is held again.`;
         } else if (a === "release") {
           const s = await release(db, sr.id, id, by); await log(`Number released: #${s.number}, ${s.name} (${round.name})`);
           await wantRole(db, id, "take");
@@ -2266,10 +2275,11 @@ async function signupRoutes(request, env, db, url, path, user) {
       round = await currentRound(db, sr.id);
     }
     const list = round ? await listSignups(db, round.id) : [], state = roundState(round);
-    let held = null;
-    if (round && (state === "soon" || state === "keep")) { const have = new Set(activeOf(list).map(x => x.number));
-      held = [...(await holds(db, round)).byNumber].filter(([n]) => !have.has(n)).map(([number, x]) => ({ number, name: x.name })).sort((a, b) => Number(a.number) - Number(b.number)); }
-    return signupsAdminPage(sr, user, { round, list, held, flags: await raceFlags(db, round), msg, upcoming: await upcomingSeason(db, sr.id), away: round ? await notBack(db, round) : [] });
+    let held = null, freed = [];
+    if (round && (state === "soon" || state === "keep")) { const have = new Set(activeOf(list).map(x => x.number)), hs = await holds(db, round);
+      held = [...hs.byNumber].filter(([n]) => !have.has(n)).map(([number, x]) => ({ number, name: x.name })).sort((a, b) => Number(a.number) - Number(b.number));
+      freed = hs.released.filter(x => !have.has(x.number)).sort((a, b) => Number(a.number) - Number(b.number)); }
+    return signupsAdminPage(sr, user, { round, list, held, freed, flags: await raceFlags(db, round), msg, upcoming: await upcomingSeason(db, sr.id), away: round ? await notBack(db, round) : [] });
   }
   return null;
 }

@@ -54,7 +54,7 @@ test("keep-your-number week: last season's drivers keep theirs with one click; n
   // the director can't hand a held number to someone else during the week
   await s.signIn(ADMIN);
   assert.match(text((await s.post(P, { action: "add", cust: "777001", number: "3" })).html), /#3 is held for Racer C until signups open to everyone/);
-  assert.match(text((await s.page(P)).html), /Held for last season.{1,6}s drivers until .*#1 Racer A, #3 Racer C/);
+  assert.match(text((await s.page(P)).html), /Held for last season.{1,6}s drivers until .*#1 Racer A Release ?, #3 Racer C Release/);   // each has a Release link since Dec 2026
 });
 
 test("a number two drivers shared last season is held for whoever ran it more", async () => {
@@ -177,4 +177,47 @@ test("after the season starts: the Director tab flags a different number, and ra
   assert.match(p, /Racer B ran #2, signed up as #42\./);
   assert.match(p, /Racer C raced as #3 without signing up\./);
   assert.doesNotMatch(p, /Racer A ran/);
+});
+
+test("a Series Director can release a held number, give it to another driver that week, and put the hold back", async () => {
+  // Warrior, Dec 21, 2026: #22 was held for the name one overlay race gave a driver, when another driver should have it
+  const s = await setup();
+  await s.open();
+  const plain = h => text(h).replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
+  // release #3 (held for Racer C): it leaves the held line and is listed as released, with Put back
+  let r = plain((await s.post(P, { action: "hold_release", number: "3" })).html);
+  assert.match(r, /Released #3: it's no longer held for Racer C\. Sign a driver up with it below, or leave it for when signups open to everyone\./);
+  assert.doesNotMatch(r, /#3 Racer C Release/);
+  assert.match(r, /Released by you, not held this season: #3 \(was held for Racer C\) Put back/);
+  assert.match(r, /#1 Racer A Release/);                                            // the others are still held
+  assert.equal((await holds(s.DB, await currentRound(s.DB, 4242))).byNumber.has("3"), false);
+  // the director can now give #3 to someone else during the week
+  assert.match(plain((await s.post(P, { action: "add", cust: "777001", name: "Newcomer Ned", number: "3", commitment: "full" })).html), /#3/);
+  assert.ok(s.rows().some(x => /#3 approved$/.test(x)), s.rows().join("; "));
+  // a number that's taken is off both lines
+  assert.doesNotMatch(plain((await s.page(P)).html), /Released by you/);
+  // Racer C is told, and can't keep it this week
+  await s.as(3, "Racer C", 102);
+  const rid = s.rid("test-cup");
+  assert.match(plain((await s.page("/signup")).html), /Last season you ran #3\. The Series Director has released that number, so it isn't held for anyone this week\. Ask the Series Director if you want it\./);
+  await s.post("/signup", { action: "signup", [`s_${rid}`]: "1", [`n_${rid}`]: "3" });
+  assert.ok(!s.rows().some(x => /^Racer C/.test(x)));
+  // Racer B, whose number wasn't released, still keeps #2 as before
+  await s.as(1, "Racer B", 101);
+  await s.post("/signup", { action: "signup", [`s_${rid}`]: "1", [`n_${rid}`]: "2" });
+  assert.ok(s.rows().includes("Racer B #2 pending"));
+  // what it refuses, and Put back
+  await s.signIn(ADMIN);
+  assert.match(plain((await s.post(P, { action: "hold_release", number: "77" })).html), /#77 isn't held for anyone\./);
+  assert.match(plain((await s.post(P, { action: "hold_restore", number: "5" })).html), /#5 wasn't released\./);
+  await s.post(P, { action: "hold_release", number: "5" });
+  assert.match(plain((await s.post(P, { action: "hold_restore", number: "5" })).html), /Saved: #5 is held again\./);
+  assert.equal((await holds(s.DB, await currentRound(s.DB, 4242))).byNumber.get("5").name, "Racer E");
+  assert.match(plain((await s.page("/history")).html), /Held number released: #3, was held for Racer C \(2027 Season 1\)/);
+  // a driver who isn't a director can't release anything
+  await s.as(1, "Racer B", 101);
+  await s.post(P, { action: "hold_release", number: "1" });
+  assert.equal((await holds(s.DB, await currentRound(s.DB, 4242))).byNumber.has("1"), true);
+  // another series' holds are untouched
+  assert.equal((await holds(s.DB, await currentRound(s.DB, 4242))).released.length, 1);
 });
