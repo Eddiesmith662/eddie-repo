@@ -113,7 +113,7 @@ header .me a{font-weight:400;letter-spacing:0;color:var(--link)}header form{marg
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
 .card{display:block;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;color:var(--text);text-decoration:none}
 .card:hover{border-color:#44444c}.card b{display:block;font-size:18px;border-left:3px solid var(--accent);padding-left:8px;margin-bottom:2px}
-.card .full{color:var(--dim);font-size:12px;padding-left:11px;margin-bottom:10px}
+.card .full{color:var(--dim);font-size:12px;padding-left:11px;margin-bottom:10px}.card .cday{font-weight:600;font-size:12px;padding-left:11px;margin:-7px 0 10px}
 .shead{display:flex;align-items:center;gap:18px;margin-bottom:8px}.shead>div{min-width:0}.shlogo{height:96px;width:auto;flex:none}
 @media (max-width:640px){.shead{gap:12px}.shlogo{height:64px}}
 .card .slogo{height:120px;display:flex;align-items:center;justify-content:center;margin:2px 0 12px}.card .slogo img{max-height:120px;max-width:100%;object-fit:contain}.card .row{font-size:14px}.card .row span{color:var(--dim)}
@@ -188,7 +188,7 @@ function homePage(series, recent, user, next = new Map(), msg = "") {
   const add = user && user.admin ? `<p><a class="btn" href="${BASE}/series/add" style="text-decoration:none;display:inline-block">Add series</a></p>` : "";
   if (!series.length) return page("VSPEED GLR", `<h1>Results</h1>${msg}<p class="sub">No races uploaded yet.</p>${add}`, { user });
   const now = series.filter(s => !s.past), past = series.filter(s => s.past);
-  const cards = list => `<div class="cards">` + list.map(s => { const e = s.latestEvent, logo = logoUrl(s); return `<a class="card${logo ? " has-logo" : ""}" href="${BASE}/${esc(s.slug)}">${logo ? `<div class="slogo"><img src="${logo}" alt="${esc(s.short_name)} logo" loading="lazy"></div>` : ""}<b>${esc(s.short_name)}</b>${s.hidden ? ` <span class="cls">Hidden</span>` : ""}<div class="full">${esc(s.name)}</div>
+  const cards = list => `<div class="cards">` + list.map(s => { const e = s.latestEvent, logo = logoUrl(s); return `<a class="card${logo ? " has-logo" : ""}" href="${BASE}/${esc(s.slug)}">${logo ? `<div class="slogo"><img src="${logo}" alt="${esc(s.short_name)} logo" loading="lazy"></div>` : ""}<b>${esc(s.short_name)}</b>${s.hidden ? ` <span class="cls">Hidden</span>` : ""}<div class="full">${esc(s.name)}</div>${RACE_DAYS.includes(s.race_day) && !s.past ? `<div class="cday">${s.race_day} nights</div>` : ""}
       ${e ? `<div class="row"><span>Latest:</span> ${esc(e.track)}, ${day(e.start_time)}</div>
         <div class="row"><span>Won by</span> ${e.winners.map(w => (e.winners.length > 1 ? cls(w.carClass) : "") + esc(w.name)).join(" · ")}</div>` : ""}
       ${next.get(s.id) ? `<div class="row"><span>Next:</span> ${esc(next.get(s.id).track)}, ${when(next.get(s.id).starts_at)}</div>` : ""}

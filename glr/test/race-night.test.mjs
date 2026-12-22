@@ -20,6 +20,7 @@ test("Edit series has a race night box; the night shows under the series' name o
   assert.match(edit, /<select id="rd" name="race_day"><option value="">Not set<\/option><option value="Monday">Monday nights<\/option>/);
   assert.equal((edit.match(/ nights<\/option>/g) || []).length, 7);
   // not set: nothing shows
+  assert.doesNotMatch((await s.page("/")).html, /class="cday"/);
   assert.doesNotMatch(plain((await s.page("/test-cup")).html), / nights/);
   await s.post("/test-cup/edit", { ...EDIT, race_day: "Tuesday" });
   assert.equal(day(s), "Tuesday");
@@ -31,6 +32,8 @@ test("Edit series has a race night box; the night shows under the series' name o
   // visitors see it too
   s.cookie = "";
   assert.match(plain((await s.page("/test-cup")).html), /Tuesday nights/);
+  // and it's on the series' card in the Series List (home page)
+  assert.match((await s.page("/")).html, /<div class="full">GLR Test Cup SERIES<\/div><div class="cday">Tuesday nights<\/div>/);
 });
 
 test("it can be cleared, a made-up day is ignored, and saving other things leaves it alone", async () => {
