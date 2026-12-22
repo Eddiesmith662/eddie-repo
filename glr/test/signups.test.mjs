@@ -54,7 +54,7 @@ test("keep-your-number week: last season's drivers keep theirs with one click; n
   // the director can't hand a held number to someone else during the week
   await s.signIn(ADMIN);
   assert.match(text((await s.post(P, { action: "add", cust: "777001", number: "3" })).html), /#3 is held for Racer C until signups open to everyone/);
-  assert.match(text((await s.page(P)).html), /Held for last season.{1,6}s drivers until .*#1 Racer A Release ?, #3 Racer C Release/);   // each has a Release link since Dec 2026
+  assert.match(text((await s.page(P)).html), /Held numbers 9 numbers are held for last season.{1,6}s drivers until .*#1 Racer A Release #3 Racer C Release/);   // one to a box, each with a Release button (Dec 2026)
 });
 
 test("a number two drivers shared last season is held for whoever ran it more", async () => {
@@ -188,14 +188,14 @@ test("a Series Director can release a held number, give it to another driver tha
   let r = plain((await s.post(P, { action: "hold_release", number: "3" })).html);
   assert.match(r, /Released #3: it's no longer held for Racer C\. Sign a driver up with it below, or leave it for when signups open to everyone\./);
   assert.doesNotMatch(r, /#3 Racer C Release/);
-  assert.match(r, /Released by you, not held this season: #3 \(was held for Racer C\) Put back/);
+  assert.match(r, /Released, not held this season \(who each was held for\): #3 Racer C Put back/);
   assert.match(r, /#1 Racer A Release/);                                            // the others are still held
   assert.equal((await holds(s.DB, await currentRound(s.DB, 4242))).byNumber.has("3"), false);
   // the director can now give #3 to someone else during the week
   assert.match(plain((await s.post(P, { action: "add", cust: "777001", name: "Newcomer Ned", number: "3", commitment: "full" })).html), /#3/);
   assert.ok(s.rows().some(x => /#3 approved$/.test(x)), s.rows().join("; "));
   // a number that's taken is off both lines
-  assert.doesNotMatch(plain((await s.page(P)).html), /Released by you/);
+  assert.doesNotMatch(plain((await s.page(P)).html), /Released, not held this season/);
   // Racer C is told, and can't keep it this week
   await s.as(3, "Racer C", 102);
   const rid = s.rid("test-cup");

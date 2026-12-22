@@ -1900,7 +1900,13 @@ const etParts = iso => { const d = new Date(iso); if (isNaN(d)) return { date: "
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }; };
 const SIGNUP_CSS = `<style>.su{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:12px 16px;margin:12px 0}.su h2{margin:0 0 2px;font-size:18px}.su p{margin:6px 0}
 .su .pick{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.su input[type=text]{width:90px}.su .nums{white-space:normal;line-height:1.7}
-.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;border:1px solid var(--line)}.pill.ok{border-color:#2a7;color:#2a7}.pill.wait{border-color:#b80;color:#b80}.pill.no{border-color:#a33;color:#d55}</style>`;
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;border:1px solid var(--line)}.pill.ok{border-color:#2a7;color:#2a7}.pill.wait{border-color:#b80;color:#b80}.pill.no{border-color:#a33;color:#d55}
+.holds{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px;margin:8px 0 4px}
+.hold{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:5px 6px 5px 10px;min-width:0}
+.hold .hn{font-weight:700;min-width:36px;font-variant-numeric:tabular-nums}.hold .hw{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hold.freed{border-style:dashed}.hold.freed .hw{color:var(--dim)}.hold form{margin:0}
+.hbtn{font:600 12px/1 inherit;font-family:inherit;border:1px solid var(--line);border-radius:6px;background:none;color:var(--text);padding:5px 9px;cursor:pointer;white-space:nowrap}
+.hbtn:hover,.hbtn:focus-visible{border-color:var(--accent);color:var(--accent)}</style>`;
 // The two times on the director's signups form are Eastern, and the rest of the site shows times in the viewer's own
 // zone. TEST - ignore dry run, Dec 20, 2026: 5:05 and 5:20 PM typed in Central were taken as Eastern, so signups were
 // already open to everyone when they were opened, and a new driver signed up in what was meant to be
@@ -2053,10 +2059,15 @@ function signupsAdminPage(sr, user, { round, list = [], held = null, flags = nul
     <td style="white-space:normal">${roleLine(x, "")}${x.role_want && !x.role_ok ? `<form method="post" style="display:inline">${hid("role", x.id)} <button class="link">Try again</button></form>` : ""}</td>
     <td><form method="post" style="display:inline-flex;gap:6px">${hid("number", x.id)}<input type="text" name="number" inputmode="numeric" maxlength="4" required style="width:70px"><button class="link">Change</button></form></td>
     <td><form method="post" onsubmit="return confirm('Release #${esc(x.number)}? ${esc(String(x.name).replace(/['"\\]/g, ""))} comes off the entry list and the number is free.')">${hid("release", x.id)}<button class="link">Release</button></form></td></tr>`).join("")}</table></div>`;
-  const holdBtn = (act, x, label, ask) => `<form method="post" action="#holds" style="display:inline" onsubmit="return confirm('${ask}')">${hid(act)}<input type="hidden" name="number" value="${esc(x.number)}"><button class="link">${label}</button></form>`;
-  if (held && held.length) body += `<p class="tag nums" id="holds" style="white-space:normal"><b>Held for last season's drivers until ${when(round.open_at)}:</b> ${held.map(x => `#${esc(x.number)} ${esc(x.name)} ${holdBtn("hold_release", x, "Release", `Release #${esc(x.number)}? It is no longer held for anyone this season. You can give it to a driver now, and anyone can pick it once signups open to everyone.`)}`).join(", ")}</p>
-    <p class="tag" style="white-space:normal">A number is held for whoever ran it in the most races last season, under the name from their latest race. Release one that's held for the wrong driver, then sign the right driver up with it below.</p>`;
-  if (freed.length) body += `<p class="tag nums"${held && held.length ? "" : ' id="holds"'} style="white-space:normal"><b>Released by you, not held this season:</b> ${freed.map(x => `#${esc(x.number)} (was held for ${esc(x.name)}) ${holdBtn("hold_restore", x, "Put back", `Hold #${esc(x.number)} again?`)}`).join(", ")}</p>`;
+  // Held numbers, one to a box (Dec 21, 2026: as one run-on line with a Release link after each name it was hard to
+  // read, and the link looked like the text around it).
+  const holdBox = (act, x, who, label, ask, cls = "") => `<div class="hold${cls}"><span class="hn">#${esc(x.number)}</span><span class="hw" title="${esc(who)}">${esc(who)}</span>
+    <form method="post" action="#holds" onsubmit="return confirm('${ask}')">${hid(act)}<input type="hidden" name="number" value="${esc(x.number)}"><button class="hbtn" aria-label="${label} number ${esc(x.number)}">${label}</button></form></div>`;
+  if ((held && held.length) || freed.length) body += `<h2 id="holds">Held numbers</h2>`;
+  if (held && held.length) body += `<p class="tag" style="white-space:normal"><b>${held.length} number${held.length === 1 ? " is" : "s are"} held for last season's drivers until ${when(round.open_at)}.</b> Each is held for whoever ran it in the most races last season, under the name from their latest race. If one is held for the wrong driver, release it, then sign the right driver up with it below.</p>
+    <div class="holds">${held.map(x => holdBox("hold_release", x, x.name, "Release", `Release #${esc(x.number)}? It is no longer held for anyone this season. You can give it to a driver now, and anyone can pick it once signups open to everyone.`)).join("")}</div>`;
+  if (freed.length) body += `<p class="tag" style="white-space:normal"><b>Released, not held this season</b> (who each was held for):</p>
+    <div class="holds">${freed.map(x => holdBox("hold_restore", x, x.name, "Put back", `Hold #${esc(x.number)} again?`, " freed")).join("")}</div>`;
 
   body += `<h2>Sign a driver up yourself</h2><form method="post">${hid("add")}<div class="grid"><label>iRacing ID<br><input type="number" name="cust" required min="1"></label>
     <label>Car number<br><input type="text" name="number" inputmode="numeric" maxlength="4" required style="width:90px"></label>
