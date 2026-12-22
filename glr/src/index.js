@@ -48,7 +48,7 @@ import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } 
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, releaseHold, restoreHold, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds, notBack, clearRole } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, RACE_DAYS, setSeriesRaceDay, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, HOOK_RE, RACE_DAYS, setSeriesRaceDay, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -57,7 +57,8 @@ import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, i
   linkDriver, unlinkDriver, setLink, linkedAccount, listAccounts, listClaims, decideClaim, getTeams, saveTeams, setSeriesTeams, listBlocks, setBlock, missedResults, announcerShow, addSeries, setSeriesHidden, setLogo, getLogo, logHelp, helpToday, listHelp, setEventSeason, saveProfile, PROFILE_FIELDS, driversForMatching, directorOf, listDirectors, setDirector, accountRoles, searchDrivers, normName, decisionsFor, fileProtest, listProtests, getProtest, setProtestStatus, listDecisions, addDecision, editDecision, deleteDecision,
   saveRaceCalls, raceCalls } from "./db.js";
 import { KINDS, AMOUNT, CHANGES_ORDER, decisionText } from "./stewards.js";
-import { resultsPost, standingsPost, teamStandingsPost, penaltyPost, fixPost, decisionPost, penaltyReportPost, enqueue, processQueue, queueFor, retryQueued, discardQueued, isRecent } from "./discord.js";
+import { SEATS, LENGTHS, board, crewRoles, seatsOpen, takeSeat, giveUpSeat, setSeat, missNight, backNight, coverNight, setNight, setShow, setSeriesBroadcast } from "./broadcast.js";
+import { openSeatPost, resultsPost, standingsPost, teamStandingsPost, penaltyPost, fixPost, decisionPost, penaltyReportPost, enqueue, processQueue, queueFor, retryQueued, discardQueued, isRecent } from "./discord.js";
 import { computeStandings, cleanRules, DEFAULT_RULES, GLR_PLAYOFFS, GLR_TABLE, POINT_PRESETS } from "./standings.js";
 import { pointsHealth } from "./pointscheck.js";
 import { computeStats, leaders, COLUMNS } from "./stats.js";
@@ -149,7 +150,7 @@ label.up{margin:0 0 0 10px;display:inline;color:var(--link);font-size:13px;curso
 .stw{margin:18px 0 4px;font-size:14px}tr.wd td b,tr.wd td:first-child{text-decoration:line-through;opacity:.6}textarea{width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit}
 input.search{width:100%;max-width:360px;margin:0 0 12px;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit}
 __THEME_CSS__</style></head><body><header><a class="brand" href="${BASE}/">__THEME_BRAND__</a>__THEME_SWITCH__<div class="me"><a href="${BASE}/">Series List</a><a href="${BASE}/schedule">Schedule</a><a href="${BASE}/drivers">Drivers</a>${NAV.register ? `<a href="${BASE}/register">Register</a>` : ""}${NAV.signup ? `<a href="${BASE}/signup">Sign up</a>` : ""}${user
-  ? `${user.cust ? `<a href="${BASE}/me">My races</a>` : ""}<a href="${BASE}/protests">Protests</a>${user.producer || usesRaceControl(user) ? `<a href="${BASE}/downloads">Downloads</a>` : ""}${user.official ? `<a href="${BASE}/history">History</a>${user.admin ? `<a href="${BASE}/accounts">Accounts</a>` : ""}${user.overlord ? `<a href="${BASE}/keys">Overlay keys</a><a href="${BASE}/settings">Settings</a>` : ""}<a href="${BASE}/upload">Upload results</a>` : ""}<span class="tag">${esc(user.name)}</span><form method="post" action="${BASE}/logout"><button class="link">Sign out</button></form>`
+  ? `${user.cust ? `<a href="${BASE}/me">My races</a>` : ""}<a href="${BASE}/protests">Protests</a>${user.crew || user.admin ? `<a href="${BASE}/broadcast">Broadcast</a>` : ""}${user.producer || usesRaceControl(user) ? `<a href="${BASE}/downloads">Downloads</a>` : ""}${user.official ? `<a href="${BASE}/history">History</a>${user.admin ? `<a href="${BASE}/accounts">Accounts</a>` : ""}${user.overlord ? `<a href="${BASE}/keys">Overlay keys</a><a href="${BASE}/settings">Settings</a>` : ""}<a href="${BASE}/upload">Upload results</a>` : ""}<span class="tag">${esc(user.name)}</span><form method="post" action="${BASE}/logout"><button class="link">Sign out</button></form>`
   : `<a href="${BASE}/login">${NAV.regOpen ? "Sign in / Register" : "Sign in"}</a>`}</div></header><main>${body}</main>${user && user.help && title !== "Help" ? helpWidget(user) : ""}</body></html>`,
   { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 
@@ -326,7 +327,10 @@ function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRol
     ${user && user.admin ? `<input type="hidden" name="teams_form" value="1"><label class="chk"><input type="checkbox" name="teams"${sr.teams ? " checked" : ""}> Team points (the Warrior points system): a Teams tab with team standings</label>
     <label class="chk"><input type="checkbox" name="hidden"${sr.hidden ? " checked" : ""}> Hide from the Series List: off the home page, the all-series Schedule and Drivers pages and Sign up. It still works by its own link, results still arrive, and Admins and its Series Directors still see it.</label>
     ${driverRoleField(sr, roleChoices)}
-    <label class="chk"><input type="checkbox" name="needs_pitcrew"${sr.needs_pitcrew ? " checked" : ""}> Needs Pit Crew membership: signing up for this series will need the Pit Crew role in Discord. Nothing checks it yet.</label>` : ""}
+    <label class="chk"><input type="checkbox" name="needs_pitcrew"${sr.needs_pitcrew ? " checked" : ""}> Needs Pit Crew membership: signing up for this series will need the Pit Crew role in Discord. Nothing checks it yet.</label>
+    <label class="chk"><input type="checkbox" name="broadcast"${sr.broadcast ? " checked" : ""}> This series is broadcast: its races are on the Broadcast page, with a Producer and two Announcer seats.</label>
+    <label for="sl2">Usual show length</label><select id="sl2" name="show_len">${LENGTHS.map(l => `<option value="${l}"${(Number(sr.show_len) || 1.5) === l ? " selected" : ""}>${l} hr</option>`).join("")}</select>
+    <p class="tag">How long a broadcast of this series usually runs. One show can be given its own length on the Broadcast page.</p>` : ""}
     ${user && user.admin ? `<p class="stw"><b>Series directors:</b> ${directors.length ? directors.map(d => esc(d.name || d.discord_id)).join(", ") : "none yet"}. <a href="${BASE}/accounts">Assign on the Accounts page</a>.</p>
     <p class="tag">Series Directors need the Series Director role in Discord too. They change only their series: its rules, penalties, results uploads and this page.</p>` : ""}
     <p><button class="btn">Save</button></p></form>
@@ -1998,6 +2002,75 @@ function signupPage(user, cards, { msgs = [], same = "", pit = "", mustRegister 
 }
 
 // a series' signups, for its directors and admins: open them, approve, change, release, add
+/* ---------- the Broadcast page (broadcast.js): the crew's season seats, single nights, and the calendar ---------- */
+const BC_CSS = `<style>.bcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px;margin:8px 0}
+.bc{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:12px 14px}.bc h3{margin:0;font-size:16px}.bc .ssn{color:var(--dim);font-size:12px;margin:10px 0 2px;text-transform:uppercase;letter-spacing:.04em}
+.seat{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line);flex-wrap:wrap}.seat .sl{width:96px;color:var(--dim);font-size:12px}.seat .sn{flex:1;min-width:90px;font-weight:600}
+.seat form,.bline form{margin:0;display:flex;gap:6px;align-items:center}.seat select{max-width:150px;padding:4px 6px;font-size:12px}
+.bbtn{font:600 12px/1 inherit;font-family:inherit;border:1px solid var(--line);border-radius:6px;background:none;color:var(--text);padding:6px 10px;cursor:pointer;white-space:nowrap}
+.bbtn:hover,.bbtn:focus-visible{border-color:var(--accent);color:var(--accent)}.bbtn.go{border-color:var(--accent);color:var(--accent)}
+.bopen{color:#b80;font-weight:600}.bsub{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:0 6px;margin-left:4px}
+.blines{display:grid;gap:6px;margin:8px 0}.bline{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 12px}
+.bline .bw{flex:1;min-width:220px}.bline.need{border-color:#b80}tr.boff td{opacity:.5}tr.bed td{background:var(--card);white-space:normal}tr.bed form{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+tr.bed label{font-size:12px;color:var(--dim)}tr.bed select{display:block;margin-top:2px}</style>`;
+const bcShow = sh => `<b>${esc(sh.sr.short_name)}</b> · ${esc(sh.track)}${sh.layout ? ` (${esc(sh.layout)})` : ""}`;
+const bcWho = c => !c ? `<span class="tag">—</span>` : c.open ? `<span class="bopen">Open</span>${c.outName ? ` <span class="tag">${esc(c.outName)} is out</span>` : ""}` : `${esc(c.name)}${c.sub ? `<span class="bsub">sub</span>` : ""}`;
+
+function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [], setup = null } = {}) {
+  const me = String(user.id), boss = !!user.overlord, hid = (a, o = {}) => `<input type="hidden" name="action" value="${a}">${Object.entries(o).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("")}`;
+  const roleName = r => r === "producer" ? "GLR Producer" : "GLR Announcer", pick = (role, cur = "") => people.filter(p => p[role] || p.id === cur).map(p => `<option value="${esc(p.id)}"${p.id === cur ? " selected" : ""}>${esc(p.name)}</option>`).join("");
+  let body = BC_CSS + `<h1>Broadcast</h1><p class="sub">Who produces and announces each broadcast race. Take a season seat and you're on every race of that season; if you have to miss a night, say so here and someone can cover it.</p>`;
+  if (msg) body += `<div class="msg ${/^(Yours|Done|Saved|Opened|Closed|Given|Thanks|You're)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
+  if (!can.producer && !can.announcer) body += `<p class="hint">You can see the crew, but taking a seat needs the GLR Producer or GLR Announcer role in Discord.</p>`;
+  const live = b.shows.filter(sh => !sh.off && !sh.past);
+
+  // 1. nights that need someone
+  const needs = live.flatMap(sh => SEATS.filter(s => sh.crew[s.key] && sh.crew[s.key].open).map(s => ({ sh, s, c: sh.crew[s.key] })));
+  if (needs.length) body += `<h2 id="open">Needs a sub (${needs.length})</h2><div class="blines">` + needs.map(({ sh, s, c }) => `<div class="bline need"><div class="bw">${when(sh.starts_at)} · ${bcShow(sh)}<br><span class="tag"><b>${s.label}</b>${c.outName ? ` · ${esc(c.outName)} can't make it` : ""} · ${sh.length} hr show</span></div>
+      ${c.outId === me ? `<form method="post">${hid("back", { show: sh.id, seat: s.key })}<button class="bbtn">I can make it after all</button></form>`
+        : can[s.role] ? `<form method="post">${hid("cover", { show: sh.id, seat: s.key })}<button class="bbtn go">I'll cover it</button></form>` : `<span class="tag">needs ${roleName(s.role)}</span>`}</div>`).join("") + `</div>`;
+
+  // 2. your own shows
+  const mine = live.flatMap(sh => SEATS.filter(s => sh.crew[s.key] && sh.crew[s.key].id === me).map(s => ({ sh, s })));
+  body += `<h2 id="mine">Your shows</h2>` + (mine.length ? `<div class="blines">` + mine.map(({ sh, s }) => `<div class="bline"><div class="bw">${when(sh.starts_at)} · ${bcShow(sh)}<br><span class="tag"><b>${s.label}</b>${sh.crew[s.key].sub ? " · covering" : ""} · ${sh.length} hr show</span></div>
+      <form method="post" onsubmit="return confirm('Give up this one night? The seat opens for someone else to cover.')">${hid("miss", { show: sh.id, seat: s.key })}<button class="bbtn">I can't make it</button></form></div>`).join("") + `</div>`
+    : `<p class="hint">You're not on any show coming up.</p>`);
+
+  // 3. season seats
+  body += `<h2 id="seats">Season seats</h2><p class="tag" style="white-space:normal">${open ? "<b>Seats are open:</b> take an empty one and you're on every race of that season. First come, first served." : "<b>Seats aren't open for taking right now.</b> The site owner opens them before a season."}
+    The Producer seat needs the GLR Producer role and the announcer seats need GLR Announcer.</p>`;
+  if (boss) body += `<form method="post" style="margin:6px 0">${hid(open ? "claim_close" : "claim_open")}<button class="btn${open ? " ghost" : ""}">${open ? "Close season seats" : "Open season seats"}</button> <span class="tag">${open ? "Broadcasters can take empty seats now." : "Nobody can take a seat until you open them. You can still fill them yourself."}</span></form>`;
+  body += b.series.length ? `<div class="bcs">` + b.series.map(({ sr, seasons }) => `<div class="bc"><h3>${esc(sr.short_name)}</h3><span class="tag">${RACE_DAYS.includes(sr.race_day) ? `${sr.race_day} nights · ` : ""}${Number(sr.show_len) || 1.5} hr shows</span>` +
+      (seasons.length ? seasons.map(se => `<div class="ssn">${esc(se.name)}${se.upcoming ? " (upcoming)" : ""}</div>` + SEATS.map(s => { const c = se.seats[s.key], ids = { series: sr.id, season: se.id, seat: s.key };
+        return `<div class="seat"><span class="sl">${s.label}</span><span class="sn">${c ? esc(c.name) : `<span class="bopen">Open</span>`}</span>` +
+          (c && c.id === me ? `<form method="post" onsubmit="return confirm('Give up this seat for the rest of the season?')">${hid("giveup", ids)}<button class="bbtn">Give it up</button></form>` : "") +
+          (!c && open && can[s.role] ? `<form method="post">${hid("take", ids)}<button class="bbtn go">Take this seat</button></form>` : "") +
+          (boss ? `<form method="post">${hid("set", ids)}<select name="who" aria-label="${s.label} for ${esc(sr.short_name)}, ${esc(se.name)}"><option value="">Empty</option>${pick(s.role, c ? c.id : "")}</select><button class="bbtn">Set</button></form>` : "") + `</div>`; }).join("")).join("")
+        : `<p class="tag">No season yet.</p>`) + `</div>`).join("") + `</div>`
+    : `<p class="hint">No series is marked as broadcast yet.${user.admin ? " Tick <b>This series is broadcast</b> on each series' Edit series page." : ""}</p>`;
+
+  // 4. the calendar
+  body += `<h2 id="cal">Coming up</h2>`;
+  if (!b.shows.length) body += `<p class="hint">No broadcast races on the schedule in the next ten weeks. They come from each series' Schedule tab.</p>`;
+  else body += `<div class="wrap"><table><tr><th>When</th><th>Show</th><th class="n">Length</th>${SEATS.map(s => `<th>${s.label}</th>`).join("")}${boss ? "<th></th>" : ""}</tr>` + b.shows.map(sh => `<tr${sh.off ? ' class="boff"' : ""}><td>${when(sh.starts_at)}</td><td>${bcShow(sh)}${sh.off ? ` <span class="cls">Not broadcast</span>` : ""}</td>
+      <td class="n">${sh.length} hr</td>${SEATS.map(s => `<td>${sh.off ? "" : bcWho(sh.crew[s.key])}</td>`).join("")}${boss ? `<td><button class="link" type="button" onclick="const t=this.closest('tr').nextElementSibling;t.hidden=!t.hidden">Edit</button></td>` : ""}</tr>` +
+      (boss ? `<tr class="bed" hidden><td colspan="${SEATS.length + 4}"><form method="post" action="#cal">${hid("show_edit", { show: sh.id })}
+        <label>Show length<select name="length"><option value="">Usual (${Number(sh.sr.show_len) || 1.5} hr)</option>${LENGTHS.map(l => `<option value="${l}"${sh.ownLength && sh.length === l ? " selected" : ""}>${l} hr</option>`).join("")}</select></label>
+        ${SEATS.map(s => `<label>${s.label}<select name="n_${s.key}"><option value="">No change</option><option value="reset">Follow the season seat</option><option value="open">Open for a sub</option>${pick(s.role)}</select></label>`).join("")}
+        <label class="chk" style="margin:0"><input type="checkbox" name="off"${sh.off ? " checked" : ""}> Not broadcast this night</label><button class="btn">Save</button></form></td></tr>` : "")).join("") + `</table></div>`;
+
+  // 5. set-up (the site owner)
+  if (boss && setup) body += `<h2 id="setup">Set-up</h2><form method="post" action="#setup">${hid("setup")}
+    <label for="ar">GLR Announcer role (Discord role ID)</label><input type="text" id="ar" name="announcer_role" value="${esc(setup.announcer)}" maxlength="25" inputmode="numeric" placeholder="e.g. 1356009300920766667">
+    <p class="tag" style="white-space:normal">Its members can take the announcer seats. The producer seat uses the Producer role saved on Settings${setup.producer ? "" : " (<b>not set yet</b>)"}. People see this page after they next sign in with the role.</p>
+    <label for="bh">Crew channel webhook (Discord)</label><input type="text" id="bh" name="bc_hook" maxlength="200" placeholder="${setup.hook ? "Saved. Paste a new link to replace it" : "https://discord.com/api/webhooks/…"}" autocomplete="off">
+    <p class="tag" style="white-space:normal">${setup.hook ? "A webhook is saved." : "No webhook yet, so nothing is posted."} When a seat opens for one night, the site posts it in that channel with a link back here. In Discord: the channel's settings › Integrations › Webhooks › New Webhook › Copy Webhook URL.</p>
+    ${setup.hook ? `<label class="chk"><input type="checkbox" name="hook_off"> Stop posting (remove the saved webhook)</label>` : ""}
+    <p><button class="btn">Save set-up</button></p></form>
+    <p class="tag" style="white-space:normal">Which series are broadcast, and each one's usual show length, are on that series' Edit series page.</p>`;
+  return page("Broadcast", body, { user });
+}
+
 function signupsAllPage(user, rows, msg = "", v = null) {
   const live = r => ["soon", "keep", "open"].includes(r.state), can = rows.filter(r => !live(r));
   let body = SIGNUP_CSS + `<h1>Open signups for every series</h1><p class="sub">One set of dates for every series you tick. Each series is opened exactly as its own Director tab would open it, and its Series Director can change its dates, add a question, approve drivers and close it from there afterwards.</p>`;
@@ -2737,6 +2810,63 @@ const site = {
           await logChange(db, { by, kind: "account", summary: user.cust ? `${user.name} registered as a driver: ${clean.name} (iRacing ID ${user.cust})` : `${user.name} registered: ${clean.name}, doesn't race` });
           return view(await roles(true));
         } catch (e) { return view(e.message, v); }
+      }
+      // The Broadcast page (Dec 22, 2026): the crew's season seats and single nights. For people with the GLR Producer
+      // or GLR Announcer role; Admins can look; only the site owner changes other people's seats.
+      if (path === `${BASE}/broadcast`) {
+        if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/broadcast`, 302);
+        if (!user.crew && !user.admin) return notFound("The Broadcast page is for the broadcast crew: people with the GLR Producer or GLR Announcer role in Discord. If you just got the role, sign out and in again.", user);
+        const by = `discord:${user.id}:${user.name}`, boss = !!user.overlord;
+        // who can be put in a seat: everyone the site has seen with either role (it reads roles when a person signs in)
+        const crewPeople = async () => { const pr = await getSetting(db, "producer_role"), an = await getSetting(db, "announcer_role"), roles = await accountRoles(db);
+          return (await listAccounts(db)).map(a => ({ id: a.discord_id, name: a.name || a.discord_id, producer: !!pr && (roles.get(a.discord_id) || []).includes(pr), announcer: !!an && (roles.get(a.discord_id) || []).includes(an) }))
+            .filter(p => p.producer || p.announcer).sort((x, y) => x.name.localeCompare(y.name)); };
+        let msg = "";
+        if (request.method === "POST") {
+          if (!sameOrigin(request, url)) return notFound("Use the Broadcast page.", user);
+          const f = await request.formData(), a = String(f.get("action") || "");
+          const seatArgs = { seriesId: Number(f.get("series")), seasonId: Number(f.get("season")), seat: String(f.get("seat") || "") }, nightArgs = { showId: Number(f.get("show")), seat: String(f.get("seat") || "") };
+          const log = (seriesId, summary) => logChange(db, { by, seriesId, kind: "broadcast", summary });
+          const at = sh => `${sh.sr.short_name}, ${sh.track}, ${day(sh.starts_at)}`;
+          // a seat opened for one night: tell the crew's channel, if a webhook is saved
+          const tell = async (sh, seat, outName) => { if (!await getSetting(db, "bc_hook")) return ""; await enqueue(db, sh.sr.id, "broadcast", "open-seat", null, openSeatPost(sh, seat, outName, url.origin)); kick(); return " It's posted in the crew channel."; };
+          try {
+            if (a === "take") { const r = await takeSeat(db, user, seatArgs); await log(r.sr.id, `${user.name} took the ${r.seat} seat for ${r.season}`); msg = `Yours: ${r.seat} for ${r.sr.short_name}, ${r.season}. You're on every race of the season.`; }
+            else if (a === "giveup") { const r = await giveUpSeat(db, user, seatArgs); await log(r.sr.id, `${user.name} gave up the ${r.seat} seat for ${r.season}`); msg = `Done: you've given up the ${r.seat} seat for ${r.sr.short_name}, ${r.season}.`; }
+            else if (a === "miss") { const r = await missNight(db, user, nightArgs); await log(r.show.sr.id, `${user.name} can't make ${at(r.show)} (${r.seat}): the seat is open for a sub`); msg = `Thanks for saying so. Your ${r.seat} seat for ${at(r.show)} is open for a sub.` + await tell(r.show, r.seat, r.outName); }
+            else if (a === "back") { const r = await backNight(db, user, nightArgs); await log(r.show.sr.id, `${user.name} can make ${at(r.show)} after all (${r.seat})`); msg = `You're back on ${at(r.show)} as ${r.seat}.`; }
+            else if (a === "cover") { const r = await coverNight(db, user, nightArgs); await log(r.show.sr.id, `${user.name} is covering ${r.seat} for ${at(r.show)}${r.outName ? ` (${r.outName} is out)` : ""}`); msg = `Yours: you're covering ${r.seat} for ${at(r.show)}.`; }
+            else if (!boss) msg = "Only the site owner can do that.";
+            else if (a === "claim_open" || a === "claim_close") { await setSetting(db, "bc_claim", a === "claim_open" ? "1" : "0");
+              await logChange(db, { by, kind: "broadcast", summary: a === "claim_open" ? "Broadcast season seats opened: the crew can take empty seats" : "Broadcast season seats closed" }); msg = a === "claim_open" ? "Opened: broadcasters can take empty season seats now." : "Closed: nobody can take a season seat until you open them again."; }
+            else if (a === "set") { const id = String(f.get("who") || ""), who = id ? (await crewPeople()).find(p => p.id === id) : null;
+              if (id && !who) throw new Error("Pick someone from the list.");
+              const r = await setSeat(db, by, { ...seatArgs, who });
+              if (!r.same) await log(r.sr.id, who ? `${who.name} put in the ${r.seat} seat for ${r.season}${r.was ? ` (was ${r.was})` : ""}` : `${r.seat} seat for ${r.season} emptied (was ${r.was})`);
+              msg = r.same ? "Saved: nothing changed." : who ? `Saved: ${who.name} has the ${r.seat} seat for ${r.sr.short_name}, ${r.season}.` : `Saved: the ${r.seat} seat for ${r.sr.short_name}, ${r.season} is empty.`; }
+            else if (a === "show_edit") { const people = await crewPeople(), did = [];
+              const s = await setShow(db, { showId: nightArgs.showId, length: String(f.get("length") || ""), off: f.has("off") });
+              if (s.changed.length) { did.push(s.changed.join(", ")); await log(s.show.sr.id, `Broadcast of ${at(s.show)}: ${s.changed.join(", ")}`); }
+              let told = "";
+              for (const st of SEATS) { const v = String(f.get(`n_${st.key}`) || ""); if (!v) continue;
+                const to = v === "reset" || v === "open" ? v : people.find(p => p.id === v); if (!to) throw new Error("Pick someone from the list.");
+                const r = await setNight(db, by, { showId: nightArgs.showId, seat: st.key, to }); if (r.same) continue;
+                did.push(`${r.seat} ${r.did}`); await log(r.show.sr.id, `${r.seat} for ${at(r.show)} ${r.did}`);
+                if (r.opened) told = await tell(r.show, r.seat, r.outName); }
+              msg = did.length ? `Saved: ${did.join("; ")}.${told}` : "Saved: nothing changed."; }
+            else if (a === "setup") { const an = String(f.get("announcer_role") || "").trim(), hook = String(f.get("bc_hook") || "").trim(), did = [];
+              if (an && !isRoleId(an)) throw new Error("The GLR Announcer role should be a role ID (numbers only), or empty. Nothing was saved.");
+              if (hook && !HOOK_RE.test(hook)) throw new Error("That isn't a Discord webhook link. In Discord: channel settings › Integrations › Webhooks › Copy Webhook URL. Nothing was saved.");
+              if (an !== (await getSetting(db, "announcer_role") || "")) { await setSetting(db, "announcer_role", an); did.push(an ? "GLR Announcer role set" : "GLR Announcer role removed"); }
+              if (hook) { await setSetting(db, "bc_hook", hook); did.push("crew channel webhook saved"); }
+              else if (f.has("hook_off") && await getSetting(db, "bc_hook")) { await setSetting(db, "bc_hook", ""); did.push("crew channel webhook removed"); }
+              if (did.length) await logChange(db, { by, kind: "broadcast", summary: `Broadcast set-up: ${did.join(", ")}` });
+              msg = did.length ? `Saved: ${did.join(", ")}.` : "Saved: nothing changed."; }
+            else msg = "Nothing to do.";
+          } catch (e) { msg = e.message; }
+        }
+        return broadcastPage(user, await board(db), msg, { can: await crewRoles(db, user), open: await seatsOpen(db), people: boss ? await crewPeople() : [],
+          setup: boss ? { announcer: await getSetting(db, "announcer_role") || "", producer: !!(await getSetting(db, "producer_role")), hook: !!(await getSetting(db, "bc_hook")) } : null });
       }
       if (path === `${BASE}/registrations`) {
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/registrations`, 302);
@@ -3496,6 +3626,10 @@ const site = {
                 if (dr !== (sr.driver_role || "")) await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: dr ? `Drivers' Discord role set to ${dr}` : "Drivers' Discord role removed" });
                 if (pit !== !!sr.needs_pitcrew) await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: pit ? "Marked as needing Pit Crew membership" : "No longer needs Pit Crew membership" });
               }
+            }
+            if (user.admin && f.has("teams_form") && f.has("show_len") && (f.has("broadcast") !== !!sr.broadcast || Number(f.get("show_len")) !== (Number(sr.show_len) || 1.5))) {
+              const r = await setSeriesBroadcast(db, sr.id, { broadcast: f.has("broadcast"), length: f.get("show_len") });
+              await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: r.broadcast ? `Marked as broadcast, ${r.length} hr shows` : "No longer marked as broadcast" });
             }
             if (user.admin && f.has("teams_form") && f.has("hidden") !== !!sr.hidden) {
               await setSeriesHidden(db, sr.id, f.has("hidden"));

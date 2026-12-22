@@ -59,8 +59,9 @@ async function schema(db) {
 // Pit Crew (Dec 2026: a series that needs a Pit Crew membership checks it when a driver signs up)
 async function relevant(env, roles) {
   const rc = await getSetting(env.DB, "steward_role"), pr = await getSetting(env.DB, "producer_role"), so = await getSetting(env.DB, "official_role"), pc = await getSetting(env.DB, "pitcrew_role"),
-    gw = await getSetting(env.DB, "warrior_role");      // GLR Warrior: only read, to show Admins who still needs it given by hand
-  return roles.filter(r => r === env.DISCORD_ROLE_ID || (rc && r === rc) || (pr && r === pr) || (so && r === so) || (pc && r === pc) || (gw && r === gw));
+    gw = await getSetting(env.DB, "warrior_role"),      // GLR Warrior: only read, to show Admins who still needs it given by hand
+    an = await getSetting(env.DB, "announcer_role");    // GLR Announcer: the announcer seats on the Broadcast page (Dec 2026)
+  return roles.filter(r => r === env.DISCORD_ROLE_ID || (rc && r === rc) || (pr && r === pr) || (so && r === so) || (pc && r === pc) || (gw && r === gw) || (an && r === an));
 }
 
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -329,7 +330,7 @@ async function describe(env, u) {
   const ownerId = String(env.OVERLORD_ID || "").trim();
   const owner = !!ownerId && String(u.id) === ownerId;
   const admin = owner || u.roles.includes(env.DISCORD_ROLE_ID);
-  const rc = await getSetting(env.DB, "steward_role"), pr = await getSetting(env.DB, "producer_role"), so = await getSetting(env.DB, "official_role");
+  const rc = await getSetting(env.DB, "steward_role"), pr = await getSetting(env.DB, "producer_role"), so = await getSetting(env.DB, "official_role"), an = await getSetting(env.DB, "announcer_role");
   // the series they direct: the Series Director role (Site settings) plus an admin's assignment on Accounts. (Each
   // series used to have its own Discord role; that old way was removed Nov 10 2026.)
   const directs = so && u.roles.includes(so) ? await directorOf(env.DB, u.id) : [];
@@ -337,6 +338,8 @@ async function describe(env, u) {
   const link = await linkedDriver(env.DB, u.id);
   const d = { ...u, admin, official, directs, steward: admin || (!!rc && u.roles.includes(rc)), producer: admin || (!!pr && u.roles.includes(pr)),
     cust: link && link.cust_id ? link.cust_id : null, driverName: link ? link.name || "" : "", noDriver: !!link && !link.cust_id,
+    // crew: has the GLR Producer or GLR Announcer role itself (an Admin without either isn't crew): the Broadcast page
+    crew: (!!pr && u.roles.includes(pr)) || (!!an && u.roles.includes(an)),
     overlayBlock: await getBlock(env.DB, u.id) || null,
     // overlord: may use the overlord-only things (Settings, Overlay keys, the Help question log, overlay blocks, the
     // whole site's History). ownerSet: an overlord is named, so admins have lost those.

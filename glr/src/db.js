@@ -101,6 +101,12 @@ const SCHEMA = [
   // step 4 of driver onboarding (Dec 2026): a Series Director took the series' Discord role off one of last season's
   // drivers who didn't sign up again (signups.js, clearRole)
   // held numbers a Series Director released for one season's signups (Signups and car numbers)
+  // the broadcast crew (broadcast.js): season seats, single nights that differ, and shows that aren't the usual
+  `CREATE TABLE IF NOT EXISTS bc_seats (series_id INTEGER NOT NULL, season_id INTEGER NOT NULL, seat TEXT NOT NULL, discord_id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
+     at TEXT, by TEXT, PRIMARY KEY (series_id, season_id, seat))`,
+  `CREATE TABLE IF NOT EXISTS bc_nights (schedule_id INTEGER NOT NULL, seat TEXT NOT NULL, discord_id TEXT, name TEXT NOT NULL DEFAULT '', out_id TEXT, out_name TEXT NOT NULL DEFAULT '',
+     at TEXT, by TEXT, PRIMARY KEY (schedule_id, seat))`,
+  `CREATE TABLE IF NOT EXISTS bc_shows (schedule_id INTEGER PRIMARY KEY, length REAL, off INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS hold_releases (round_id INTEGER NOT NULL, number TEXT NOT NULL, name TEXT, at TEXT, by TEXT, PRIMARY KEY (round_id, number))`,
   `CREATE TABLE IF NOT EXISTS role_clears (round_id INTEGER NOT NULL, cust_id INTEGER NOT NULL, series_id INTEGER NOT NULL, at TEXT NOT NULL, by TEXT,
      ok INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', PRIMARY KEY (round_id, cust_id))`,
@@ -143,7 +149,7 @@ const ADDED = [
   ["series", "hidden", "INTEGER NOT NULL DEFAULT 0"], ["series", "logo_at", "TEXT NOT NULL DEFAULT ''"],   // Add series (Nov 2026)
   // driver onboarding (Dec 2026): the Discord role a series' drivers get, and whether the series needs a Pit Crew
   // membership. (role_id above is an older, unused column: not this.)
-  ["series", "race_day", "TEXT NOT NULL DEFAULT ''"], ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
+  ["series", "race_day", "TEXT NOT NULL DEFAULT ''"], ["series", "broadcast", "INTEGER NOT NULL DEFAULT 0"], ["series", "show_len", "REAL NOT NULL DEFAULT 1.5"], ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
   // reusing a league ID (Nov 2026): a series set aside as a past series, the league it had and until when; and a
   // series that took over a league ID another series had before
   // series signups, step 3 of driver onboarding (Dec 2026, signups.js): full or part time, the answer to the series'
@@ -174,7 +180,7 @@ const ADDED = [
 // short names for the GLR series (by iRacing league id); officials can change them on the site
 const SHORT = { 9310: "ARCA", 9309: "Grand National", 11390: "Foundation", 12070: "Sports Car", 11059: "Warrior", 6838: "Next Gen" };
 // words in the site's own addresses, which a series can't use as its address
-export const RESERVED = new Set(["api", "results", "drivers", "upload", "login", "logout", "auth", "health", "series", "edit", "admin", "keys", "history", "schedule", "settings", "theme", "protests", "rc",
+export const RESERVED = new Set(["broadcast", "api", "results", "drivers", "upload", "login", "logout", "auth", "health", "series", "edit", "admin", "keys", "history", "schedule", "settings", "theme", "protests", "rc",
   "signup", "signups", "me", "help", "accounts", "downloads", "overlay", "logo", "widget", "embed", "k"]);
 
 export const slugify = s => String(s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -311,6 +317,8 @@ function takeOver(db, seasonId, ph) {
   return [
     db.prepare(`UPDATE season_rules SET season_id = ?1 WHERE season_id = ?2 AND NOT EXISTS (SELECT 1 FROM season_rules WHERE season_id = ?1)`).bind(seasonId, ph),
     db.prepare(`UPDATE teams SET season_id = ?1 WHERE season_id = ?2`).bind(seasonId, ph),
+    db.prepare(`UPDATE OR IGNORE bc_seats SET season_id = ?1 WHERE season_id = ?2`).bind(seasonId, ph),     // the broadcast crew's season seats
+    db.prepare(`DELETE FROM bc_seats WHERE season_id = ?`).bind(ph),
     db.prepare(`UPDATE events SET season_id = ?1 WHERE season_id = ?2`).bind(seasonId, ph),
     db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(ph),
     db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(ph),
@@ -482,6 +490,7 @@ export async function removeUpcomingSeason(db, seriesId) {
   await db.batch([
     db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(had.id),
     db.prepare(`DELETE FROM teams WHERE season_id = ?`).bind(had.id),
+    db.prepare(`DELETE FROM bc_seats WHERE season_id = ?`).bind(had.id),
     db.prepare(`UPDATE schedule SET season = NULL WHERE season = ?`).bind(had.id),   // its schedule lines stay, back to being sorted by date
     db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(had.id),
   ]);
@@ -664,6 +673,8 @@ export async function deleteSeries(db, id) {
     del(`DELETE FROM season_rules WHERE season_id IN ${seas}`),
     // what hangs off the series itself
     del(`DELETE FROM signups WHERE series_id = ?1`), del(`DELETE FROM signup_rounds WHERE series_id = ?1`),
+    del(`DELETE FROM bc_nights WHERE schedule_id IN (SELECT id FROM schedule WHERE series_id = ?1)`), del(`DELETE FROM bc_shows WHERE schedule_id IN (SELECT id FROM schedule WHERE series_id = ?1)`),
+    del(`DELETE FROM bc_seats WHERE series_id = ?1`),
     del(`DELETE FROM schedule WHERE series_id = ?1`), del(`DELETE FROM roster WHERE series_id = ?1`),
     del(`DELETE FROM series_directors WHERE series_id = ?1`), del(`DELETE FROM series_logos WHERE series_id = ?1`),
     del(`DELETE FROM discord_queue WHERE series_id = ?1`),
@@ -1298,6 +1309,7 @@ export async function addScheduleLines(db, seriesId, text, by, season = null) {
 export async function deleteSchedule(db, seriesId, id) {
   await ensureSchema(db);
   const row = await db.prepare(`SELECT track, starts_at FROM schedule WHERE id = ? AND series_id = ?`).bind(id, seriesId).first();
+  if (row) await db.batch([db.prepare(`DELETE FROM bc_nights WHERE schedule_id = ?`).bind(id), db.prepare(`DELETE FROM bc_shows WHERE schedule_id = ?`).bind(id)]);
   await db.prepare(`DELETE FROM schedule WHERE id = ? AND series_id = ?`).bind(id, seriesId).run();
   return row;
 }

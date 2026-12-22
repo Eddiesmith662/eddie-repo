@@ -7,7 +7,7 @@
  * original results post instead of adding another. Only races from the last RECENT_DAYS days post, so uploading an
  * old season fills the archive without flooding the channels.
  */
-import { ensureSchema } from "./db.js";
+import { ensureSchema, getSetting } from "./db.js";
 
 const COLOR = 0xFF0D40, RECENT_DAYS = 7, GIVE_UP = 12;
 const MEDAL = ["🥇", "🥈", "🥉"];
@@ -205,14 +205,29 @@ async function fail(db, q, why, permanent) {
   return stop ? "failed" : "retry";
 }
 
+// where a queued post goes: the series' own webhook for that kind of post, or, for the broadcast crew's posts, the
+// one crew-channel webhook saved on the Broadcast page
+async function hookUrl(db, q) {
+  if (q.hook === "broadcast") return (await getSetting(db, "bc_hook")) || "";
+  const sr = await db.prepare(`SELECT hook_results, hook_standings, hook_teams, hook_penalties FROM series WHERE id = ?`).bind(q.series_id).first();
+  return (sr && sr[`hook_${q.hook}`]) || "";
+}
+
+// "a seat is open for one night", for the broadcast crew's channel. Discord shows the time in each reader's own zone.
+export function openSeatPost(sh, seat, outName, origin) {
+  const t = Math.floor(Date.parse(sh.starts_at) / 1000);
+  return { embeds: [{ title: `Open seat: ${seat} · ${sh.sr.short_name}`, url: `${origin}/broadcast`, color: COLOR,
+    description: `**${md(sh.sr.short_name)} · ${md(sh.track)}**\n<t:${t}:F> (<t:${t}:R>) · ${sh.length} hr show\n${outName ? `${md(outName)} can't make it.` : "Nobody has this seat."}\n\n[Open GLR HUB to take it](${origin}/broadcast)`,
+    footer: { text: "GLR HUB · first come, first served" } }] };
+}
+
 // send what's due, oldest first, one at a time (Discord allows a few posts a second per webhook)
 export async function processQueue(db, limit = 15, env = null) {
   await ensureSchema(db);
   const due = (await db.prepare(`SELECT * FROM discord_queue WHERE sent_at IS NULL AND next_try <= ? ORDER BY id LIMIT ?`).bind(Date.now(), limit).all()).results;
   const out = [];
   for (const q of due) {
-    const sr = await db.prepare(`SELECT hook_results, hook_standings, hook_teams, hook_penalties FROM series WHERE id = ?`).bind(q.series_id).first();
-    const url = sr && sr[`hook_${q.hook}`];
+    const url = await hookUrl(db, q);
     if (!url) { out.push(await fail(db, q, "No webhook set for this post", true)); continue; }
     out.push(await sendOne(db, q, url, env));
     if (out[out.length - 1] === "wait") break;
@@ -223,9 +238,9 @@ export async function processQueue(db, limit = 15, env = null) {
     await new Promise(r => setTimeout(r, Number(env && env.CARD_WAIT_MS) || 11000));
     const again = due.filter((q, i) => out[i] === "wait-picture");
     for (const q of again) {
-      const sr = await db.prepare(`SELECT hook_results, hook_standings, hook_teams, hook_penalties FROM series WHERE id = ?`).bind(q.series_id).first();
+      const url = await hookUrl(db, q);
       const fresh = await db.prepare(`SELECT * FROM discord_queue WHERE id = ? AND sent_at IS NULL`).bind(q.id).first();
-      if (fresh && sr && sr[`hook_${q.hook}`]) out[due.indexOf(q)] = await sendOne(db, fresh, sr[`hook_${q.hook}`], env);
+      if (fresh && url) out[due.indexOf(q)] = await sendOne(db, fresh, url, env);
     }
   }
   // keep the table small: sent posts older than 30 days go
