@@ -107,6 +107,13 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS bc_nights (schedule_id INTEGER NOT NULL, seat TEXT NOT NULL, discord_id TEXT, name TEXT NOT NULL DEFAULT '', out_id TEXT, out_name TEXT NOT NULL DEFAULT '',
      at TEXT, by TEXT, PRIMARY KEY (schedule_id, seat))`,
   `CREATE TABLE IF NOT EXISTS bc_shows (schedule_id INTEGER PRIMARY KEY, length REAL, off INTEGER NOT NULL DEFAULT 0)`,
+  // broadcast crew pay (pay.js): the site owner's eyes only
+  `CREATE TABLE IF NOT EXISTS pay_rates (id INTEGER PRIMARY KEY AUTOINCREMENT, discord_id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', start_date TEXT NOT NULL, producer REAL NOT NULL DEFAULT 0,
+     announcer REAL NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS pay_adjust (id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, discord_id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', amount REAL NOT NULL, reason TEXT NOT NULL DEFAULT '', at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS pay_paid (id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, discord_id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', amount REAL NOT NULL, paid_on TEXT NOT NULL,
+     note TEXT NOT NULL DEFAULT '', at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS pay_closed (month TEXT PRIMARY KEY, at TEXT, data TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS hold_releases (round_id INTEGER NOT NULL, number TEXT NOT NULL, name TEXT, at TEXT, by TEXT, PRIMARY KEY (round_id, number))`,
   `CREATE TABLE IF NOT EXISTS role_clears (round_id INTEGER NOT NULL, cust_id INTEGER NOT NULL, series_id INTEGER NOT NULL, at TEXT NOT NULL, by TEXT,
      ok INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', PRIMARY KEY (round_id, cust_id))`,
@@ -180,7 +187,7 @@ const ADDED = [
 // short names for the GLR series (by iRacing league id); officials can change them on the site
 const SHORT = { 9310: "ARCA", 9309: "Grand National", 11390: "Foundation", 12070: "Sports Car", 11059: "Warrior", 6838: "Next Gen" };
 // words in the site's own addresses, which a series can't use as its address
-export const RESERVED = new Set(["broadcast", "api", "results", "drivers", "upload", "login", "logout", "auth", "health", "series", "edit", "admin", "keys", "history", "schedule", "settings", "theme", "protests", "rc",
+export const RESERVED = new Set(["broadcast", "pay", "api", "results", "drivers", "upload", "login", "logout", "auth", "health", "series", "edit", "admin", "keys", "history", "schedule", "settings", "theme", "protests", "rc",
   "signup", "signups", "me", "help", "accounts", "downloads", "overlay", "logo", "widget", "embed", "k"]);
 
 export const slugify = s => String(s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);

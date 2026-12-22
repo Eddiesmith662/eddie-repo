@@ -51,6 +51,16 @@ export async function seatSeasons(db, seriesId) {
  * A seat's crew is null when nobody has it; open: someone gave the night up and it's waiting for a sub.
  */
 export async function board(db, { now = Date.now(), days = 70 } = {}) {
+  const all = await allShows(db, { now, from: now - 6 * 3600e3, to: now + days * 864e5 });
+  return { series: all.series, shows: all.shows.filter(sh => !sh.hasResults) };
+}
+
+/*
+ * Every race of every broadcast series between two moments (milliseconds; either can be left out), with its crew.
+ * The Broadcast page shows the ones still to come; Pay (pay.js) reads a whole month, past and future.
+ * A show also carries hasResults (the race has been run and uploaded).
+ */
+export async function allShows(db, { now = Date.now(), from = null, to = null } = {}) {
   await ensureSchema(db);
   const list = (await db.prepare(`SELECT * FROM series WHERE broadcast = 1 AND COALESCE(past, 0) = 0 ORDER BY short_name COLLATE NOCASE`).all()).results;
   const seats = (await db.prepare(`SELECT * FROM bc_seats`).all()).results, nights = (await db.prepare(`SELECT * FROM bc_nights`).all()).results, odd = (await db.prepare(`SELECT * FROM bc_shows`).all()).results;
@@ -61,9 +71,9 @@ export async function board(db, { now = Date.now(), days = 70 } = {}) {
     series.push({ sr, seasons: ss.map(se => ({ id: se.id, name: se.name, upcoming: !!se.upcoming, seats: Object.fromEntries(SEATS.map(s => [s.key, seatAt(sr.id, se.id, s.key)])) })) });
     for (const r of await listSchedule(db, sr.id)) {
       const t = Date.parse(r.starts_at);
-      if (r.subsession_id || t < now - 6 * 3600e3 || t > now + days * 864e5) continue;
+      if ((from !== null && t < from) || (to !== null && t > to)) continue;
       const o = odd.find(x => x.schedule_id === r.id) || {};
-      shows.push({ id: r.id, sr, starts_at: r.starts_at, track: r.track, layout: r.layout, season_id: r.season_id, season_name: r.season_name, past: t <= now,
+      shows.push({ id: r.id, sr, starts_at: r.starts_at, track: r.track, layout: r.layout, season_id: r.season_id, season_name: r.season_name, past: t <= now, hasResults: !!r.subsession_id,
         length: LENGTHS.includes(o.length) ? o.length : LENGTHS.includes(sr.show_len) ? sr.show_len : USUAL_LENGTH, ownLength: LENGTHS.includes(o.length), off: !!o.off,
         crew: Object.fromEntries(SEATS.map(s => { const n = nights.find(x => x.schedule_id === r.id && x.seat === s.key), reg = seatAt(sr.id, r.season_id, s.key);
           return [s.key, n ? (n.discord_id ? { id: n.discord_id, name: n.name, sub: !reg || reg.id !== n.discord_id } : { id: null, name: "", open: true, outName: n.out_name || "", outId: n.out_id || null }) : reg]; })) });
@@ -121,7 +131,7 @@ export async function setSeat(db, by, { seriesId, seasonId, seat, who }) {
 
 // one show as the board has it
 async function showOf(db, id, { future = true } = {}) {
-  const sh = (await board(db, { days: 400 })).shows.find(x => x.id === Number(id)) || say("That race isn't on the broadcast calendar.");
+  const sh = (await allShows(db)).shows.find(x => x.id === Number(id)) || say("That race isn't on the broadcast calendar.");
   if (future && sh.past) say("That race has already started.");
   return sh;
 }

@@ -57,6 +57,7 @@ import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, i
   linkDriver, unlinkDriver, setLink, linkedAccount, listAccounts, listClaims, decideClaim, getTeams, saveTeams, setSeriesTeams, listBlocks, setBlock, missedResults, announcerShow, addSeries, setSeriesHidden, setLogo, getLogo, logHelp, helpToday, listHelp, setEventSeason, saveProfile, PROFILE_FIELDS, driversForMatching, directorOf, listDirectors, setDirector, accountRoles, searchDrivers, normName, decisionsFor, fileProtest, listProtests, getProtest, setProtestStatus, listDecisions, addDecision, editDecision, deleteDecision,
   saveRaceCalls, raceCalls } from "./db.js";
 import { KINDS, AMOUNT, CHANGES_ORDER, decisionText } from "./stewards.js";
+import { PAY_START, etDate, isMonth, monthName, nextMonth, currentMonth, monthPay, yearPay, yearCsv, listRates, addRate, removeRate, addAdjustment as addPayAdjustment, addPayment, removeEntry, closeMonth, reopenMonth, setBudget } from "./pay.js";
 import { SEATS, LENGTHS, board, crewRoles, seatsOpen, takeSeat, giveUpSeat, setSeat, missNight, backNight, coverNight, setNight, setShow, setSeriesBroadcast } from "./broadcast.js";
 import { openSeatPost, resultsPost, standingsPost, teamStandingsPost, penaltyPost, fixPost, decisionPost, penaltyReportPost, enqueue, processQueue, queueFor, retryQueued, discardQueued, isRecent } from "./discord.js";
 import { computeStandings, cleanRules, DEFAULT_RULES, GLR_PLAYOFFS, GLR_TABLE, POINT_PRESETS } from "./standings.js";
@@ -150,7 +151,7 @@ label.up{margin:0 0 0 10px;display:inline;color:var(--link);font-size:13px;curso
 .stw{margin:18px 0 4px;font-size:14px}tr.wd td b,tr.wd td:first-child{text-decoration:line-through;opacity:.6}textarea{width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit}
 input.search{width:100%;max-width:360px;margin:0 0 12px;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit}
 __THEME_CSS__</style></head><body><header><a class="brand" href="${BASE}/">__THEME_BRAND__</a>__THEME_SWITCH__<div class="me"><a href="${BASE}/">Series List</a><a href="${BASE}/schedule">Schedule</a><a href="${BASE}/drivers">Drivers</a>${NAV.register ? `<a href="${BASE}/register">Register</a>` : ""}${NAV.signup ? `<a href="${BASE}/signup">Sign up</a>` : ""}${user
-  ? `${user.cust ? `<a href="${BASE}/me">My races</a>` : ""}<a href="${BASE}/protests">Protests</a>${user.crew || user.admin ? `<a href="${BASE}/broadcast">Broadcast</a>` : ""}${user.producer || usesRaceControl(user) ? `<a href="${BASE}/downloads">Downloads</a>` : ""}${user.official ? `<a href="${BASE}/history">History</a>${user.admin ? `<a href="${BASE}/accounts">Accounts</a>` : ""}${user.overlord ? `<a href="${BASE}/keys">Overlay keys</a><a href="${BASE}/settings">Settings</a>` : ""}<a href="${BASE}/upload">Upload results</a>` : ""}<span class="tag">${esc(user.name)}</span><form method="post" action="${BASE}/logout"><button class="link">Sign out</button></form>`
+  ? `${user.cust ? `<a href="${BASE}/me">My races</a>` : ""}<a href="${BASE}/protests">Protests</a>${user.crew || user.admin ? `<a href="${BASE}/broadcast">Broadcast</a>` : ""}${user.producer || usesRaceControl(user) ? `<a href="${BASE}/downloads">Downloads</a>` : ""}${user.official ? `<a href="${BASE}/history">History</a>${user.admin ? `<a href="${BASE}/accounts">Accounts</a>` : ""}${user.overlord ? `<a href="${BASE}/pay">Pay</a><a href="${BASE}/keys">Overlay keys</a><a href="${BASE}/settings">Settings</a>` : ""}<a href="${BASE}/upload">Upload results</a>` : ""}<span class="tag">${esc(user.name)}</span><form method="post" action="${BASE}/logout"><button class="link">Sign out</button></form>`
   : `<a href="${BASE}/login">${NAV.regOpen ? "Sign in / Register" : "Sign in"}</a>`}</div></header><main>${body}</main>${user && user.help && title !== "Help" ? helpWidget(user) : ""}</body></html>`,
   { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 
@@ -2002,6 +2003,22 @@ function signupPage(user, cards, { msgs = [], same = "", pit = "", mustRegister 
 }
 
 // a series' signups, for its directors and admins: open them, approve, change, release, add
+// Everyone who can be put in a broadcast seat: { people: [{ id, name, producer, announcer }], note } (see the Broadcast route)
+async function crewPeopleOf(env, db) {
+  let note = ""; const pr = await getSetting(db, "producer_role"), an = await getSetting(db, "announcer_role"), roles = await accountRoles(db), by = new Map();
+  for (const a of await listAccounts(db)) { const r = roles.get(a.discord_id) || [], p = { id: a.discord_id, name: a.name || a.discord_id, producer: !!pr && r.includes(pr), announcer: !!an && r.includes(an) }; if (p.producer || p.announcer) by.set(p.id, p); }
+  let saved = null; try { saved = JSON.parse(await getSetting(db, "bc_people") || "null"); } catch {}
+  if (!(saved && saved.pr === pr && saved.an === an && Date.now() - saved.at < 10 * 60e3)) {
+    const m = botConfigured(env) ? await listMembers(env) : { ok: false, error: "The site's Discord bot isn't set up, so the lists only have people the site has seen sign in with a role." };
+    if (m.ok) { saved = { at: Date.now(), pr, an, list: m.members.map(x => ({ id: x.id, name: x.name, producer: !!pr && x.roles.includes(pr), announcer: !!an && x.roles.includes(an) })).filter(p => p.producer || p.announcer) };
+      await setSetting(db, "bc_people", JSON.stringify(saved)); }
+    else { saved = null; note = `${m.error} The lists only have people the site has seen sign in with a role.`; }
+  }
+  if (saved) { by.clear(); for (const p of saved.list) by.set(p.id, p); note = `The lists have everyone in the GLR Discord with the GLR Producer or GLR Announcer role (${saved.list.length}), read from Discord ${Math.max(0, Math.round((Date.now() - saved.at) / 60e3))} min ago.`; }
+
+  return { people: [...by.values()].sort((x, y) => x.name.localeCompare(y.name)), note };
+}
+
 /* ---------- the Broadcast page (broadcast.js): the crew's season seats, single nights, and the calendar ---------- */
 const BC_CSS = `<style>.bcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px;margin:8px 0}
 .bc{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:12px 14px}.bc h3{margin:0;font-size:16px}.bc .ssn{color:var(--dim);font-size:12px;margin:10px 0 2px;text-transform:uppercase;letter-spacing:.04em}
@@ -2070,6 +2087,87 @@ function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [],
     <p><button class="btn">Save set-up</button></p></form>
     <p class="tag" style="white-space:normal">Which series are broadcast, and each one's usual show length, are on that series' Edit series page.</p>`;
   return page("Broadcast", body, { user });
+}
+
+/* ---------- the Pay page (pay.js): the site owner only ---------- */
+const PAY_CSS = `<style>.paynav{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0}.paynav h2{margin:0}.paynav a{text-decoration:none}
+.paysum{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 12px}.paysum div{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 14px;min-width:150px}
+.paysum b{display:block;font-size:20px}.paysum span{color:var(--dim);font-size:12px}.paysum .good b{color:#2a7}.paysum .warn b{color:#b80}.paysum .over b{color:#d55}
+td.m,th.m{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.due{font-weight:700}td.zero{color:#2a7}tr.tot td{font-weight:700;border-top:2px solid var(--line)}
+.payform{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:8px 0}.payform label{font-size:12px;color:var(--dim)}.payform input,.payform select{display:block;margin-top:2px}
+.payform input[type=number]{width:110px}.payform input[type=text]{width:240px}.norate{color:#d55;font-size:11px;font-weight:600;margin-left:6px}
+tr.plines td{background:var(--card);white-space:normal;font-size:13px}.pl{color:var(--dim)}</style>`;
+const usd = n => { const v = Math.round((Number(n) || 0) * 100) / 100; return `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; };
+const hrs = n => String(Math.round((Number(n) || 0) * 100) / 100);
+
+function payPage(user, p, year, msg = "", { people = [], rates = [], today = "" } = {}) {
+  const hid = (a, o = {}) => `<input type="hidden" name="action" value="${a}">${Object.entries(o).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("")}`;
+  const here = `${BASE}/pay?m=${p.month}`, prev = nextMonth(p.month, -1), next = nextMonth(p.month);
+  // everyone who can be picked: the crew in Discord, plus anyone already on this month or with a rate
+  const known = new Map(); for (const x of people) known.set(x.id, x.name); for (const r of p.rows) if (!known.has(r.id)) known.set(r.id, r.name); for (const r of rates) if (!known.has(r.discord_id)) known.set(r.discord_id, r.name);
+  const who = (cur = "") => `<option value="">Pick a person</option>` + [...known].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => `<option value="${esc(id)}"${id === cur ? " selected" : ""}>${esc(name)}</option>`).join("");
+  const seatPick = role => people.filter(x => x[role]).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
+  let body = BC_CSS + PAY_CSS + `<h1>Pay</h1><p class="sub">Broadcast crew pay. Only you see this page; nobody else sees any of it, and broadcasters never see their own. Who worked each show comes from the <a href="${BASE}/broadcast">Broadcast</a> page.</p>`;
+  if (msg) body += `<div class="msg ${/^(Saved|Added|Removed|Closed|Reopened|Recorded)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
+
+  // the month
+  body += `<div class="paynav">${prev >= PAY_START ? `<a href="${BASE}/pay?m=${prev}">‹ ${esc(monthName(prev))}</a>` : ""}<h2>${esc(monthName(p.month))}</h2><a href="${BASE}/pay?m=${next}">${esc(monthName(next))} ›</a>
+    ${p.closed ? `<span class="cls">Closed ${day(p.closed)}</span><form method="post" action="${here}" style="margin:0" onsubmit="return confirm('Reopen ${esc(monthName(p.month))}? Its show pay follows the lineup and rates again.')">${hid("reopen")}<button class="link">Reopen</button></form>`
+      : `<form method="post" action="${here}" style="margin:0" onsubmit="return confirm('Close ${esc(monthName(p.month))}? Its show pay is frozen as it is now. You can still add adjustments and payments.')">${hid("close")}<button class="link">Close this month</button></form>`}</div>`;
+  const b = p.budget, state = p.total > b.max ? ["over", `Over the max by ${usd(p.total - b.max)}`] : p.total > b.target ? ["warn", `Over target by ${usd(p.total - b.target)}`] : ["good", `Under target by ${usd(b.target - p.total)}`];
+  body += `<div class="paysum"><div class="${state[0]}"><b>${usd(p.total)}</b><span>Month total · ${state[1]}</span></div><div><b>${usd(p.paid)}</b><span>Paid</span></div><div><b>${usd(p.balance)}</b><span>Balance due</span></div>
+    <div><b>${usd(b.target)} / ${usd(b.max)}</b><span>Budget: target / max</span></div></div>`;
+  if (!p.closed) body += `<p class="tag" style="white-space:normal">Worked out for the whole month from the schedule and the crew as they stand now. It changes when someone subs, a night is marked not broadcast, a show's length changes, or a rate does.</p>`;
+  else body += `<p class="tag" style="white-space:normal">This month is closed: its show pay is as it was on ${day(p.closed)}.${p.drift ? ` <b>The lineup, lengths or rates have changed since</b>, so reopening it would change the numbers.` : ""} Adjustments and payments can still be added.</p>`;
+  body += p.rows.length ? `<div class="wrap"><table><tr><th>Name</th><th class="m" title="Shows produced">Prod. shifts</th><th class="m" title="Hours produced">Prod. hrs</th><th class="m" title="Shows announced">Ann. shifts</th><th class="m" title="Hours announced">Ann. hrs</th><th class="m">Show pay</th><th class="m">Adjust.</th><th class="m">Earned</th><th class="m">Paid</th><th class="m">Balance due</th><th></th></tr>` +
+    p.rows.map(r => `<tr><td>${esc(r.name)}${r.noRate ? `<span class="norate">no rate</span>` : ""}</td><td class="m">${r.pShifts || ""}</td><td class="m">${r.pHours ? hrs(r.pHours) : ""}</td><td class="m">${r.aShifts || ""}</td><td class="m">${r.aHours ? hrs(r.aHours) : ""}</td>
+      <td class="m">${usd(r.showPay)}</td><td class="m">${r.adjust ? usd(r.adjust) : ""}</td><td class="m">${usd(r.total)}</td><td class="m">${r.paid ? usd(r.paid) : ""}</td><td class="m due${r.balance === 0 && r.total > 0 ? " zero" : ""}">${usd(r.balance)}</td>
+      <td>${r.lines.length ? `<button class="link" type="button" onclick="const t=this.closest('tr').nextElementSibling;t.hidden=!t.hidden">Shows</button>` : ""}</td></tr>
+      <tr class="plines" hidden><td colspan="11">${r.lines.map(l => `${esc(l.date)} · <b>${esc(l.series)}</b> · ${esc(l.track)} · ${esc(l.seat)}${l.sub ? " (sub)" : ""} <span class="pl">· ${hrs(l.hours)} hr × ${usd(l.rate)} =</span> ${usd(l.pay)}`).join("<br>")}</td></tr>`).join("") +
+    `<tr class="tot"><td>Total</td><td colspan="4"></td><td class="m">${usd(p.showPay)}</td><td class="m">${usd(p.total - p.showPay)}</td><td class="m">${usd(p.total)}</td><td class="m">${usd(p.paid)}</td><td class="m">${usd(p.balance)}</td><td></td></tr></table></div>`
+    : `<p class="hint">Nobody is on a broadcast show in ${esc(monthName(p.month))} yet. Shows come from the schedules of the series marked as broadcast, and the crew from the Broadcast page.</p>`;
+  if (p.rows.some(r => r.noRate)) body += `<p class="tag" style="white-space:normal"><b class="norate" style="margin:0">no rate</b> means that person has no rate line that starts on or before a show they worked, so that show pays $0. Add one under Rates.</p>`;
+
+  // the month's shows
+  body += `<h2 id="shows">Shows in ${esc(monthName(p.month))} (${p.shows.filter(s => !s.off).length})</h2>`;
+  if (p.shows.length) body += `<div class="wrap"><table><tr><th>Date</th><th>Show</th><th class="m">Length</th>${SEATS.map(s => `<th>${s.label}</th>`).join("")}${p.closed ? "" : "<th></th>"}</tr>` + p.shows.map(sh => `<tr${sh.off ? ' class="boff"' : ""}><td>${esc(sh.date)}</td><td><b>${esc(sh.series)}</b> · ${esc(sh.track)}${sh.off ? ` <span class="cls">Not broadcast</span>` : ""}</td><td class="m">${hrs(sh.length)} hr</td>
+      ${sh.seats.map(c => `<td>${sh.off ? "" : c.id ? `${esc(c.name)}${c.sub ? `<span class="bsub">sub</span>` : ""} <span class="pl">${usd(c.pay)}</span>${c.noRate ? `<span class="norate">no rate</span>` : ""}` : c.open ? `<span class="bopen">Open</span>` : `<span class="tag">—</span>`}</td>`).join("")}
+      ${p.closed ? "" : `<td><button class="link" type="button" onclick="const t=this.closest('tr').nextElementSibling;t.hidden=!t.hidden">Edit</button></td>`}</tr>` +
+      (p.closed ? "" : `<tr class="bed" hidden><td colspan="7"><form method="post" action="${here}#shows">${hid("show_edit", { show: sh.id })}
+        <label>Show length<select name="length"><option value="">Usual (${hrs(sh.usual)} hr)</option>${LENGTHS.map(l => `<option value="${l}"${sh.ownLength && sh.length === l ? " selected" : ""}>${l} hr</option>`).join("")}</select></label>
+        ${SEATS.map(s => `<label>${s.label}<select name="n_${s.key}"><option value="">No change</option><option value="reset">Follow the season seat</option><option value="open">Nobody (open)</option>${seatPick(s.role)}</select></label>`).join("")}
+        <label class="chk" style="margin:0"><input type="checkbox" name="off"${sh.off ? " checked" : ""}> Not broadcast this night</label><button class="btn">Save</button></form></td></tr>`)).join("") + `</table></div>`
+      + (p.closed ? "" : `<p class="tag" style="white-space:normal">Edit puts right who worked a night, the show's length, or a night that wasn't broadcast. Changes made here don't post in the crew channel.</p>`);
+  else body += `<p class="hint">No broadcast races on the schedule this month.</p>`;
+
+  // adjustments and payments
+  const lines = (list, kind, cols) => list.length ? `<div class="wrap"><table><tr>${cols.map(c => `<th${c[2] ? ' class="m"' : ""}>${c[0]}</th>`).join("")}<th></th></tr>` + list.map(x => `<tr>${cols.map(c => `<td${c[2] ? ' class="m"' : ' style="white-space:normal"'}>${c[1](x)}</td>`).join("")}
+      <td><form method="post" action="${here}#${kind}" style="margin:0" onsubmit="return confirm('Remove this line?')">${hid("entry_remove", { kind, id: x.id })}<button class="link">Remove</button></form></td></tr>`).join("") + `</table></div>` : "";
+  body += `<h2 id="adjust">Adjustments</h2>` + lines(p.adjustments, "adjust", [["Name", x => esc(x.name)], ["Amount", x => usd(x.amount), 1], ["Reason", x => esc(x.reason)]]) + `<form method="post" action="${here}#adjust" class="payform">${hid("adjust_add")}
+    <label>Person<select name="who" required>${who()}</select></label><label>Amount ($)<input type="number" name="amount" step="0.01" required placeholder="25 or -10"></label><label>Reason<input type="text" name="reason" maxlength="160" required></label><button class="btn ghost">Add adjustment</button></form>
+    <p class="tag">A bonus is a plain number; a deduction has a minus sign.</p>`;
+  body += `<h2 id="paid">Payments</h2>` + lines(p.payments, "paid", [["Name", x => esc(x.name)], ["Amount", x => usd(x.amount), 1], ["Date paid", x => esc(x.paid_on)], ["Note", x => esc(x.note)]]) + `<form method="post" action="${here}#paid" class="payform">${hid("paid_add")}
+    <label>Person<select name="who" required>${who()}</select></label><label>Amount ($)<input type="number" name="amount" step="0.01" min="0.01" required></label><label>Date paid<input type="date" name="paid_on" value="${esc(today)}" required></label>
+    <label>Note<input type="text" name="note" maxlength="160" placeholder="PayPal, Cash App, who it went to…"></label><button class="btn ghost">Record payment</button></form>
+    <p class="tag">Recorded against ${esc(monthName(p.month))}. Nothing is sent from here: it's your record of what you paid.</p>`;
+
+  // rates
+  const latest = new Map(); for (const r of rates) if (!latest.has(r.discord_id) || r.start_date <= today && (latest.get(r.discord_id).start_date > today || r.start_date > latest.get(r.discord_id).start_date)) latest.set(r.discord_id, r);
+  body += `<h2 id="rates">Rates</h2><p class="tag" style="white-space:normal">Dollars an hour for each role. A show uses the latest line that starts on or before its date, so a raise is a new line with the date it starts: don't remove the old one, or earlier months would change.</p>`;
+  body += rates.length ? `<div class="wrap"><table><tr><th>Name</th><th>Starts</th><th class="m">Producer $/hr</th><th class="m">Announcer $/hr</th><th>Note</th><th></th></tr>` + rates.map(r => `<tr><td>${esc(r.name)}${latest.get(r.discord_id) === r ? ` <span class="cls">now</span>` : ""}</td><td>${esc(r.start_date)}</td><td class="m">${usd(r.producer)}</td><td class="m">${usd(r.announcer)}</td><td style="white-space:normal">${esc(r.note)}</td>
+      <td><form method="post" action="${here}#rates" style="margin:0" onsubmit="return confirm('Remove this rate line? Shows that used it go back to the line before it, or to no rate.')">${hid("rate_remove", { id: r.id })}<button class="link">Remove</button></form></td></tr>`).join("") + `</table></div>` : `<p class="hint">No rates yet. Until someone has one, their shows pay $0.</p>`;
+  body += `<form method="post" action="${here}#rates" class="payform">${hid("rate_add")}<label>Person<select name="who" required>${who()}</select></label><label>Starts<input type="date" name="start" value="${PAY_START}-01" required></label>
+    <label>Producer $/hr<input type="number" name="producer" step="0.01" min="0" required></label><label>Announcer $/hr<input type="number" name="announcer" step="0.01" min="0" required></label><label>Note<input type="text" name="note" maxlength="120" placeholder="Starting rate"></label><button class="btn ghost">Add rate</button></form>`;
+
+  // budget
+  body += `<h2 id="budget">Monthly budget</h2><form method="post" action="${here}#budget" class="payform">${hid("budget")}<label>Target ($)<input type="number" name="target" step="0.01" min="1" value="${b.target}" required></label><label>Max ($)<input type="number" name="max" step="0.01" min="1" value="${b.max}" required></label><button class="btn ghost">Save budget</button></form>`;
+
+  // the year
+  body += `<h2 id="year">${esc(year.year)} so far</h2>` + (year.rows.length ? `<div class="wrap"><table><tr><th>Name</th>${year.months.map(m => `<th class="m"><a href="${BASE}/pay?m=${m}">${esc(monthName(m).slice(0, 3))}</a></th>`).join("")}<th class="m">Earned</th><th class="m">Paid</th><th class="m">Unpaid</th></tr>` +
+    year.rows.map(r => `<tr><td>${esc(r.name)}</td>${year.months.map(m => `<td class="m">${r.byMonth[m] ? usd(r.byMonth[m]) : ""}</td>`).join("")}<td class="m">${usd(r.earned)}</td><td class="m">${usd(r.paid)}</td><td class="m due${r.unpaid === 0 && r.earned > 0 ? " zero" : ""}">${usd(r.unpaid)}</td></tr>`).join("") +
+    `<tr class="tot"><td>Total</td>${year.months.map(() => "<td></td>").join("")}<td class="m">${usd(year.earned)}</td><td class="m">${usd(year.paid)}</td><td class="m">${usd(year.unpaid)}</td></tr></table></div>
+    <p><a class="btn ghost" style="text-decoration:none;display:inline-block" href="${BASE}/pay.csv?year=${esc(year.year)}">Download ${esc(year.year)} as a spreadsheet file</a> <span class="tag">Earned is show pay plus adjustments, through the month being worked now.</span></p>` : `<p class="hint">Nothing earned in ${esc(year.year)} yet.</p>`);
+  return page("Pay", body, { user });
 }
 
 function signupsAllPage(user, rows, msg = "", v = null) {
@@ -2823,17 +2921,7 @@ const site = {
         // bot's member list knows everyone, whether or not they've ever signed in; it's asked at most every 10 minutes.
         // If Discord can't be asked, the lists fall back to people the site has seen with a role.
         let peopleNote = "";
-        const crewPeople = async () => { const pr = await getSetting(db, "producer_role"), an = await getSetting(db, "announcer_role"), roles = await accountRoles(db), by = new Map();
-          for (const a of await listAccounts(db)) { const r = roles.get(a.discord_id) || [], p = { id: a.discord_id, name: a.name || a.discord_id, producer: !!pr && r.includes(pr), announcer: !!an && r.includes(an) }; if (p.producer || p.announcer) by.set(p.id, p); }
-          let saved = null; try { saved = JSON.parse(await getSetting(db, "bc_people") || "null"); } catch {}
-          if (!(saved && saved.pr === pr && saved.an === an && Date.now() - saved.at < 10 * 60e3)) {
-            const m = botConfigured(env) ? await listMembers(env) : { ok: false, error: "The site's Discord bot isn't set up, so the lists only have people the site has seen sign in with a role." };
-            if (m.ok) { saved = { at: Date.now(), pr, an, list: m.members.map(x => ({ id: x.id, name: x.name, producer: !!pr && x.roles.includes(pr), announcer: !!an && x.roles.includes(an) })).filter(p => p.producer || p.announcer) };
-              await setSetting(db, "bc_people", JSON.stringify(saved)); }
-            else { saved = null; peopleNote = `${m.error} The lists only have people the site has seen sign in with a role.`; }
-          }
-          if (saved) { by.clear(); for (const p of saved.list) by.set(p.id, p); peopleNote = `The lists have everyone in the GLR Discord with the GLR Producer or GLR Announcer role (${saved.list.length}), read from Discord ${Math.max(0, Math.round((Date.now() - saved.at) / 60e3))} min ago.`; }
-          return [...by.values()].sort((x, y) => x.name.localeCompare(y.name)); };
+        const crewPeople = async () => { const r = await crewPeopleOf(env, db); peopleNote = r.note; return r.people; };
         let msg = "";
         if (request.method === "POST") {
           if (!sameOrigin(request, url)) return notFound("Use the Broadcast page.", user);
@@ -2881,6 +2969,50 @@ const site = {
         const bcPeople = boss ? await crewPeople() : [];
         return broadcastPage(user, await board(db), msg, { can: await crewRoles(db, user), open: await seatsOpen(db), people: bcPeople, peopleNote,
           setup: boss ? { announcer: await getSetting(db, "announcer_role") || "", producer: !!(await getSetting(db, "producer_role")), hook: !!(await getSetting(db, "bc_hook")) } : null });
+      }
+      // Pay (Dec 22, 2026): broadcast crew pay, the site owner only. Its History lines carry no series, so only the
+      // owner's History has them.
+      if (path === `${BASE}/pay` || path === `${BASE}/pay.csv`) {
+        if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/pay`, 302);
+        if (!user.overlord) return notFound("Check the link.", user);
+        const by = `discord:${user.id}:${user.name}`, today = etDate(new Date().toISOString());
+        if (path.endsWith(".csv")) { const y = /^\d{4}$/.test(url.searchParams.get("year") || "") ? url.searchParams.get("year") : currentMonth().slice(0, 4);
+          return new Response(yearCsv(await yearPay(db, y)), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="glr-broadcast-pay-${y}.csv"`, "cache-control": "no-store" } }); }
+        const month = isMonth(url.searchParams.get("m")) && url.searchParams.get("m") >= PAY_START ? url.searchParams.get("m") : currentMonth();
+        const crew = await crewPeopleOf(env, db), log = summary => logChange(db, { by, kind: "pay", summary });
+        let msg = "";
+        if (request.method === "POST") {
+          if (!sameOrigin(request, url)) return notFound("Use the Pay page.", user);
+          const f = await request.formData(), a = String(f.get("action") || ""), id = String(f.get("who") || "");
+          // a person picked on a form: from the crew in Discord, or someone already in the pay records
+          const person = async () => { if (!id) throw new Error("Pick a person."); const c = crew.people.find(x => x.id === id); if (c) return c;
+            const r = await db.prepare(`SELECT name FROM pay_rates WHERE discord_id = ?1 UNION SELECT name FROM bc_seats WHERE discord_id = ?1 UNION SELECT name FROM bc_nights WHERE discord_id = ?1 LIMIT 1`).bind(id).first();
+            if (!r) throw new Error("Pick someone from the list."); return { id, name: r.name }; };
+          try {
+            if (a === "rate_add") { const w = await person(), r = await addRate(db, { id: w.id, name: w.name, start: f.get("start"), producer: f.get("producer"), announcer: f.get("announcer"), note: f.get("note") });
+              await log(`Pay rate for ${w.name} from ${r.start}: producer ${usd(r.producer)}/hr, announcer ${usd(r.announcer)}/hr`); msg = `Added: ${w.name}, from ${r.start}, producer ${usd(r.producer)} and announcer ${usd(r.announcer)} an hour.`; }
+            else if (a === "rate_remove") { const r = await removeRate(db, f.get("id")); await log(`Pay rate line removed: ${r.name}, from ${r.start_date}`); msg = `Removed ${r.name}'s rate line from ${r.start_date}.`; }
+            else if (a === "adjust_add") { const w = await person(), r = await addPayAdjustment(db, { month, id: w.id, name: w.name, amount: f.get("amount"), reason: f.get("reason") });
+              await log(`Pay adjustment for ${monthName(month)}: ${w.name} ${usd(r.amount)} (${String(f.get("reason")).trim()})`); msg = `Added: ${usd(r.amount)} for ${w.name} in ${monthName(month)}.`; }
+            else if (a === "paid_add") { const w = await person(), r = await addPayment(db, { month, id: w.id, name: w.name, amount: f.get("amount"), paidOn: f.get("paid_on"), note: f.get("note") });
+              await log(`Payment recorded for ${monthName(month)}: ${w.name} ${usd(r.amount)}`); msg = `Recorded: ${usd(r.amount)} paid to ${w.name} for ${monthName(month)}.`; }
+            else if (a === "entry_remove") { const r = await removeEntry(db, String(f.get("kind")), f.get("id")); await log(`Pay ${f.get("kind") === "paid" ? "payment" : "adjustment"} removed: ${r.name} ${usd(r.amount)} (${monthName(r.month)})`); msg = `Removed the ${usd(r.amount)} line for ${r.name}.`; }
+            else if (a === "close") { const m = await closeMonth(db, month); await log(`Pay month closed: ${monthName(month)}, ${usd(m.total)}`); msg = `Closed ${monthName(month)} at ${usd(m.total)}. Its show pay won't move now.`; }
+            else if (a === "reopen") { await reopenMonth(db, month); await log(`Pay month reopened: ${monthName(month)}`); msg = `Reopened ${monthName(month)}. Its show pay follows the lineup and rates again.`; }
+            else if (a === "budget") { const r = await setBudget(db, { target: f.get("target"), max: f.get("max") }); await log(`Pay budget set: target ${usd(r.target)}, max ${usd(r.max)} a month`); msg = `Saved: target ${usd(r.target)}, max ${usd(r.max)} a month.`; }
+            else if (a === "show_edit") {
+              if ((await monthPay(db, month)).closed) throw new Error(`${monthName(month)} is closed. Reopen it to change its shows.`);
+              const showId = Number(f.get("show")), did = [], s = await setShow(db, { showId, length: String(f.get("length") || ""), off: f.has("off") });
+              if (s.changed.length) did.push(s.changed.join(", "));
+              for (const st of SEATS) { const v = String(f.get(`n_${st.key}`) || ""); if (!v) continue;
+                const to = v === "reset" || v === "open" ? v : crew.people.find(x => x.id === v); if (!to) throw new Error("Pick someone from the list.");
+                const r = await setNight(db, by, { showId, seat: st.key, to }); if (!r.same) did.push(`${r.seat} ${r.did}`); }
+              if (did.length) await logChange(db, { by, seriesId: s.show.sr.id, kind: "broadcast", summary: `Broadcast of ${s.show.sr.short_name}, ${s.show.track}, ${day(s.show.starts_at)}: ${did.join("; ")}` });
+              msg = did.length ? `Saved: ${did.join("; ")}.` : "Saved: nothing changed."; }
+            else msg = "Nothing to do.";
+          } catch (e) { msg = e.message; }
+        }
+        return payPage(user, await monthPay(db, month), await yearPay(db, month.slice(0, 4)), msg, { people: crew.people, rates: await listRates(db), today });
       }
       if (path === `${BASE}/registrations`) {
         if (!user) return Response.redirect(`${url.origin}${BASE}/login?back=${BASE}/registrations`, 302);
