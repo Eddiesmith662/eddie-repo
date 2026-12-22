@@ -48,7 +48,7 @@ import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } 
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, releaseHold, restoreHold, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds, notBack, clearRole } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, RACE_DAYS, setSeriesRaceDay, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -321,6 +321,8 @@ function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRol
     <form method="post"><label for="sn">Short name (shown on the site)</label><input type="text" id="sn" name="short_name" value="${esc(sr.short_name)}" maxlength="40" required>
     <label for="sl">Address: glrhub.app/…</label><input type="text" id="sl" name="slug" value="${esc(sr.slug)}" maxlength="40">
     <p class="tag">Changing the address breaks old links to this series. Race and driver links aren't affected.</p>
+    <label for="rd">Race night</label><select id="rd" name="race_day"><option value="">Not set</option>${RACE_DAYS.map(d => `<option value="${d}"${sr.race_day === d ? " selected" : ""}>${d} nights</option>`).join("")}</select>
+    <p class="tag">The night this series races. It shows under the series' name on its pages, as "Monday nights".</p>
     ${user && user.admin ? `<input type="hidden" name="teams_form" value="1"><label class="chk"><input type="checkbox" name="teams"${sr.teams ? " checked" : ""}> Team points (the Warrior points system): a Teams tab with team standings</label>
     <label class="chk"><input type="checkbox" name="hidden"${sr.hidden ? " checked" : ""}> Hide from the Series List: off the home page, the all-series Schedule and Drivers pages and Sign up. It still works by its own link, results still arrive, and Admins and its Series Directors still see it.</label>
     ${driverRoleField(sr, roleChoices)}
@@ -881,7 +883,7 @@ function seriesTabs(sr, on, seasons, seasonId, user) {
   const pick = opts.length > 1 ? `<form class="season" method="get"><select name="season" onchange="this.form.submit()">${opts.map(se =>
     `<option value="${se.id}"${se.id === seasonId ? " selected" : ""}>${esc(se.name)}${se.upcoming && seasons.length > 1 ? " (upcoming)" : ""}</option>`).join("")}</select></form>` : "";
   const logo = logoUrl(sr) ? `<img class="shlogo" src="${logoUrl(sr)}" alt="${esc(sr.short_name)} logo">` : "";
-  return `<p class="crumb"><a href="${BASE}/">GLR</a></p><div class="shead">${logo}<div><h1>${esc(sr.short_name)}${sr.past ? ` <span class="cls">Past series</span>` : ""}${sr.hidden ? ` <span class="cls">Hidden</span>` : ""}</h1><p class="sub">${esc(sr.name)}${canEdit(user, sr) ? ` · <a href="${BASE}/${esc(sr.slug)}/edit">Edit series</a> · <a href="${BASE}/${esc(sr.slug)}/embed">Embed on a website</a>` : ""}${(sr.directors || []).length ? `<br>Series Director${sr.directors.length > 1 ? "s" : ""}: ${sr.directors.map(esc).join(", ")}` : ""}</p></div></div>
+  return `<p class="crumb"><a href="${BASE}/">GLR</a></p><div class="shead">${logo}<div><h1>${esc(sr.short_name)}${sr.past ? ` <span class="cls">Past series</span>` : ""}${sr.hidden ? ` <span class="cls">Hidden</span>` : ""}</h1><p class="sub">${esc(sr.name)}${canEdit(user, sr) ? ` · <a href="${BASE}/${esc(sr.slug)}/edit">Edit series</a> · <a href="${BASE}/${esc(sr.slug)}/embed">Embed on a website</a>` : ""}${RACE_DAYS.includes(sr.race_day) && !sr.past ? `<br><b class="rday">${sr.race_day} nights</b>` : ""}${(sr.directors || []).length ? `<br>Series Director${sr.directors.length > 1 ? "s" : ""}: ${sr.directors.map(esc).join(", ")}` : ""}</p></div></div>
     <nav class="tabs">${t("results", "Results", "")}${t("schedule", "Schedule", "/schedule")}${t("standings", "Standings", "/standings")}${t("stats", "Stats", "/stats")}${t("drivers", "Drivers", "/drivers")}${sr.teams ? t("teams", "Teams", "/teams") : ""}${t("rules", "Rules", "/rules")}${t("penalties", "Penalties", "/penalties")}${canEdit(user, sr) ? t("director", "Director", "/director") : ""}${pick}</nav>`;
 }
 
@@ -3479,6 +3481,10 @@ const site = {
           }
           try {
             const who = `discord:${user.id}:${user.name}`;
+            if (f.has("race_day") && String(f.get("race_day") || "") !== (sr.race_day || "")) {
+              const d = await setSeriesRaceDay(db, sr.id, f.get("race_day"));
+              await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: d ? `Race night set to ${d} nights` : "Race night cleared" });
+            }
             if (user.admin && f.has("teams_form")) {
               const dr = String(f.get("driver_role") || "").trim(), pit = f.has("needs_pitcrew");
               if (dr && !isRoleId(dr)) throw new Error("The drivers' Discord role should be a role ID (numbers only), or empty. Nothing was saved.");

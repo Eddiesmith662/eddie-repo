@@ -143,7 +143,7 @@ const ADDED = [
   ["series", "hidden", "INTEGER NOT NULL DEFAULT 0"], ["series", "logo_at", "TEXT NOT NULL DEFAULT ''"],   // Add series (Nov 2026)
   // driver onboarding (Dec 2026): the Discord role a series' drivers get, and whether the series needs a Pit Crew
   // membership. (role_id above is an older, unused column: not this.)
-  ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
+  ["series", "race_day", "TEXT NOT NULL DEFAULT ''"], ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
   // reusing a league ID (Nov 2026): a series set aside as a past series, the league it had and until when; and a
   // series that took over a league ID another series had before
   // series signups, step 3 of driver onboarding (Dec 2026, signups.js): full or part time, the answer to the series'
@@ -747,6 +747,16 @@ export async function getLogo(db, id) {
 export async function setSeriesTeams(db, id, on) {
   await ensureSchema(db);
   await db.prepare(`UPDATE series SET teams = ? WHERE id = ?`).bind(on ? 1 : 0, id).run();
+}
+
+// The night a series races (Edit series; Dec 21, 2026): "" or a day of the week. Shown under the series' name as
+// "Monday nights".
+export const RACE_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+export async function setSeriesRaceDay(db, id, day) {
+  await ensureSchema(db);
+  const d = RACE_DAYS.includes(String(day)) ? String(day) : "";
+  await db.prepare(`UPDATE series SET race_day = ? WHERE id = ?`).bind(d, id).run();
+  return d;
 }
 
 export async function updateSeries(db, id, { shortName, slug }) {
