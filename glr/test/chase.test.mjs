@@ -106,7 +106,9 @@ test("on the site: the Rules tab's Chase button, saving the format, and the stan
   const saved = JSON.parse(s.DB.raw.prepare("SELECT rules FROM season_rules WHERE season_id = 500").get().rules);
   assert.deepEqual(cleanRules(saved).playoffs, { ...CHASE_PLAYOFFS, out: [] });
   const rules = plain((await s.page("/test-cup/rules")).html);
-  assert.match(rules, /after 10 regular-season races, 12 drivers with at least 7 starts go into the playoffs: the top on points\. Bonus points: 2 per win\./);
+  assert.match(rules, /after 10 regular-season races, 12 drivers with at least 7 starts go into the playoffs: the top on points\. Bonus points: 2 per win \(regular-season wins are added when the points are reset; a win in the playoffs is added straight away\)\./);
+  // the 2 per win is listed with the other bonuses too (Arca Sportsman, Dec 23, 2026: it looked missing there)
+  assert.match(rules, /Bonus points: \+1 for pole, \+1 for leading a lap, \+1 for most laps led, \+2 for a win, counted in the playoffs: regular-season wins are added when the points are reset, and a win in the playoffs straight away\./);
   assert.match(rules, /Chase 5 12 1000 Added Most points is champion · A win adds 2 straight away/);
   // the standings after race 11
   let page = plain((await s.page("/test-cup/standings")).html);
