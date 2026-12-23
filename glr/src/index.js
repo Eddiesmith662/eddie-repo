@@ -48,7 +48,7 @@ import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } 
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, releaseHold, restoreHold, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds, notBack, clearRole } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, HOOK_RE, fullName, setSeriesFullName, RACE_DAYS, setSeriesRaceDay, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, setLeadUp, HOOK_RE, fullName, setSeriesFullName, RACE_DAYS, setSeriesRaceDay, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -1462,7 +1462,11 @@ function nextSeasonForm(sr, seasons) {
     <button class="primary">Add season</button></form>`;
   return `<h2 id="season">${only ? "This season" : "Next season"}</h2><p class="tag"><b>${esc(up.name)}</b> has no races yet. ${only ? "" : `Pick it at the top of this tab to set its rules${sr.teams ? ", and on the Teams tab to set its teams" : ""}. `}${note}</p>
     <form method="post" action="${S}/rules#season"><input type="hidden" name="action" value="season_add"><label for="sn">Season name</label><input type="text" id="sn" name="name" maxlength="60" required value="${esc(up.name)}">
-    <button>Rename</button></form>${only ? "" : `<form method="post" action="${S}/rules#season" onsubmit="return confirm('Remove ${esc(up.name).replace(/'/g, "\\'")}? The rules and teams set for it go too.')"><input type="hidden" name="action" value="season_remove"><button class="link">Remove this season</button></form>`}`;
+    <button>Rename</button></form>${only || up.races ? "" : sr.lead_up
+      ? `<p class="tag" style="white-space:normal"><b>${esc(sr.short_name)} has moved on to ${esc(up.name)}:</b> every tab opens on it. The earlier seasons are still in the season box.</p>
+        <form method="post" action="${S}/rules#season">${`<input type="hidden" name="action" value="season_unlead">`}<button class="btn ghost">Go back to ${esc((seasons.find(se => !se.upcoming) || {}).name || "the last season")}</button> <span class="tag">Tabs open on the last season raced again, until ${esc(up.name)} has its first results.</span></form>`
+      : `<form method="post" action="${S}/rules#season" onsubmit="return confirm('Move on to ${esc(up.name).replace(/'/g, "\\'")}? Every tab of ${esc(sr.short_name).replace(/'/g, "\\'")} will open on it for everyone. Results and Standings say No races yet until its first race. The last season stays in the season box.')"><input type="hidden" name="action" value="season_lead"><p style="margin:14px 0 4px"><button class="btn">Move on to ${esc(up.name)}</button>
+        <span class="tag" style="white-space:normal">Makes ${esc(up.name)} the season every tab opens on, before its first race. Otherwise that happens by itself when its first results arrive.</span></p></form>`}${only ? "" : `<form method="post" action="${S}/rules#season" onsubmit="return confirm('Remove ${esc(up.name).replace(/'/g, "\\'")}? The rules and teams set for it go too.')"><input type="hidden" name="action" value="season_remove"><button class="link">Remove this season</button></form>`}`;
 }
 
 function penaltiesPage(sr, seasons, season, list, events, user, msg = "") {
@@ -3622,10 +3626,14 @@ const site = {
           let rules = cleanRules(info.rules || DEFAULT_RULES);
           if (request.method === "POST") {
             const f = await request.formData(), by = `discord:${user.id}:${user.name}`, a = f.get("action");
-            if (a === "season_add" || a === "season_remove") {
+            if (a === "season_add" || a === "season_remove" || a === "season_lead" || a === "season_unlead") {
               let note;
               try {
-                if (a === "season_add") {
+                if (a === "season_lead" || a === "season_unlead") {
+                  const r = await setLeadUp(db, sr.id, a === "season_lead");
+                  note = a === "season_lead" ? `Moved on: every tab of ${sr.short_name} opens on ${r.name} now.` : `Saved: the tabs open on the last season raced again, until ${r.name} has results.`;
+                  await logChange(db, { by, seriesId: sr.id, kind: "rules", summary: a === "season_lead" ? `Moved on to ${r.name}: it opens first on every tab` : `Went back from ${r.name}: the last season raced opens first again` });
+                } else if (a === "season_add") {
                   if (sr.past) throw new Error(`${sr.short_name} is a past series: it doesn't get new seasons.`);
                   const r = await setUpcomingSeason(db, sr.id, f.get("name"));
                   note = r.created ? `Added ${r.name}. Pick it at the top of this tab to set its rules.` : r.was === r.name ? "Saved." : `Renamed ${r.was} to ${r.name}.`;
@@ -3638,7 +3646,7 @@ const site = {
               } catch (e) { note = e.message; }
               const list = await seasonsOf(db, sr.id), cur = list.find(se => se.id === season.id) || list[0];
               const inf = await getRules(db, cur.id, sr.id);
-              return rulesPage(sr, list, cur, inf, cleanRules(inf.rules || DEFAULT_RULES), await seasonEvents(db, cur.id), user, note);
+              return rulesPage(await getSeries(db, sr.slug), list, cur, inf, cleanRules(inf.rules || DEFAULT_RULES), await seasonEvents(db, cur.id), user, note);
             }
             if (a === "out_add" || a === "out_remove") {
               const cust = Number(f.get("cust")), reason = String(f.get("reason") || "").trim().slice(0, 120);

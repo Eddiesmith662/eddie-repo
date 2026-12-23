@@ -156,7 +156,7 @@ const ADDED = [
   ["series", "hidden", "INTEGER NOT NULL DEFAULT 0"], ["series", "logo_at", "TEXT NOT NULL DEFAULT ''"],   // Add series (Nov 2026)
   // driver onboarding (Dec 2026): the Discord role a series' drivers get, and whether the series needs a Pit Crew
   // membership. (role_id above is an older, unused column: not this.)
-  ["series", "race_day", "TEXT NOT NULL DEFAULT ''"], ["series", "full_name", "TEXT NOT NULL DEFAULT ''"], ["series", "broadcast", "INTEGER NOT NULL DEFAULT 0"], ["series", "show_len", "REAL NOT NULL DEFAULT 1.5"], ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
+  ["series", "race_day", "TEXT NOT NULL DEFAULT ''"], ["series", "lead_up", "INTEGER NOT NULL DEFAULT 0"], ["series", "full_name", "TEXT NOT NULL DEFAULT ''"], ["series", "broadcast", "INTEGER NOT NULL DEFAULT 0"], ["series", "show_len", "REAL NOT NULL DEFAULT 1.5"], ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
   // reusing a league ID (Nov 2026): a series set aside as a past series, the league it had and until when; and a
   // series that took over a league ID another series had before
   // series signups, step 3 of driver onboarding (Dec 2026, signups.js): full or part time, the answer to the series'
@@ -329,6 +329,7 @@ function takeOver(db, seasonId, ph) {
     db.prepare(`UPDATE events SET season_id = ?1 WHERE season_id = ?2`).bind(seasonId, ph),
     db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(ph),
     db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(ph),
+    db.prepare(`UPDATE series SET lead_up = 0 WHERE id = ?`).bind(-ph),          // "moved on" was about this upcoming season
   ];
 }
 
@@ -461,8 +462,11 @@ export async function seasonsOf(db, seriesId) {
   await ensureSchema(db);
   // (an upcoming season with races in it, sent by the overlay on opening night, sorts by its races like any other,
   // so it's the season that opens by default)
+  // Moving on (Dec 23, 2026): a Series Director can make the upcoming season the one that opens before it has a race
+  // (Rules tab, "Move on to ..."; series.lead_up). Then it sorts first; otherwise an upcoming season with no races is last.
   return (await db.prepare(`SELECT se.id, se.name, se.missed_up, COUNT(e.subsession_id) AS races, MAX(e.start_time) AS last
-      FROM seasons se LEFT JOIN events e ON e.season_id = se.id WHERE se.series_id = ? GROUP BY se.id ORDER BY (se.id < 0 AND COUNT(e.subsession_id) = 0), last DESC`).bind(seriesId).all()).results
+      FROM seasons se LEFT JOIN events e ON e.season_id = se.id WHERE se.series_id = ?1 GROUP BY se.id
+      ORDER BY CASE WHEN se.id < 0 AND COUNT(e.subsession_id) = 0 THEN CASE WHEN (SELECT lead_up FROM series WHERE id = ?1) = 1 THEN -1 ELSE 1 END ELSE 0 END, last DESC`).bind(seriesId).all()).results
     .map(se => se.id < 0 ? { ...se, upcoming: true } : se);
 }
 
@@ -472,6 +476,19 @@ export async function seasonsOf(db, seriesId) {
 export async function upcomingSeason(db, seriesId) {
   await ensureSchema(db);
   return db.prepare(`SELECT id, name FROM seasons WHERE id = ? AND series_id = ?`).bind(firstSeasonId(seriesId), seriesId).first();
+}
+// "Move on to the next season" (Dec 23, 2026): the upcoming season opens first on every tab of the series, before it
+// has a race, and "Go back" undoes it. Nothing else changes: the season is still upcoming, and its first results file
+// still takes it over. Without this, the season with the latest race opens first until the new one has results.
+export async function setLeadUp(db, seriesId, on) {
+  await ensureSchema(db);
+  const up = await upcomingSeason(db, seriesId);
+  if (!up) throw new Error("This series has no upcoming season. Add it first.");
+  const other = await db.prepare(`SELECT name FROM seasons WHERE series_id = ? AND id <> ? ORDER BY id DESC LIMIT 1`).bind(seriesId, up.id).first();
+  if (!other) throw new Error("This is the series' only season, so it already opens first.");
+  if (on && await db.prepare(`SELECT 1 AS x FROM events WHERE season_id = ? LIMIT 1`).bind(up.id).first()) throw new Error(`${up.name} already has a race, so it already opens first.`);
+  await db.prepare(`UPDATE series SET lead_up = ? WHERE id = ?`).bind(on ? 1 : 0, seriesId).run();
+  return { name: up.name };
 }
 // add it, or rename it. Open signups named after it follow the new name.
 export async function setUpcomingSeason(db, seriesId, name) {
@@ -498,6 +515,7 @@ export async function removeUpcomingSeason(db, seriesId) {
     db.prepare(`DELETE FROM season_rules WHERE season_id = ?`).bind(had.id),
     db.prepare(`DELETE FROM teams WHERE season_id = ?`).bind(had.id),
     db.prepare(`DELETE FROM bc_seats WHERE season_id = ?`).bind(had.id),
+    db.prepare(`UPDATE series SET lead_up = 0 WHERE id = ?`).bind(seriesId),
     db.prepare(`UPDATE schedule SET season = NULL WHERE season = ?`).bind(had.id),   // its schedule lines stay, back to being sorted by date
     db.prepare(`DELETE FROM seasons WHERE id = ?`).bind(had.id),
   ]);
