@@ -37,10 +37,16 @@ export async function crewRoles(db, user) {
 }
 export const seatsOpen = async db => (await getSetting(db, "bc_claim")) === "1";
 
-// the seasons of a series that have season seats: the one being raced, and the upcoming one if it's been added
-export async function seatSeasons(db, seriesId) {
-  const all = await seasonsOf(db, seriesId), up = all.find(se => se.upcoming && !se.races), now = all.find(se => se !== up) || null;
-  return [now, up].filter(Boolean);
+// The seasons of a series that have season seats: the upcoming one if it's been added, and the one being raced while
+// it still has races to come on the schedule. A season that's finished has nothing left to staff, so once the next
+// season is added its seats aren't offered (Sports Car, Dec 22, 2026: Season 4 was over and still showed three seats
+// next to 2027 Spring's). With no upcoming season, the season being raced always has its seats.
+// rows: the series' schedule, if the caller already has it.
+export async function seatSeasons(db, seriesId, rows = null, now = Date.now()) {
+  const all = await seasonsOf(db, seriesId), up = all.find(se => se.upcoming && !se.races), cur = all.find(se => se !== up) || null;
+  if (!up || !cur) return [cur, up].filter(Boolean);
+  const toCome = (rows || await listSchedule(db, seriesId)).some(r => r.season_id === cur.id && !r.subsession_id && Date.parse(r.starts_at) > now - 6 * 3600e3);
+  return toCome ? [cur, up] : [up];
 }
 
 /*
@@ -67,9 +73,9 @@ export async function allShows(db, { now = Date.now(), from = null, to = null } 
   const seatAt = (sid, season, k) => { const s = seats.find(x => x.series_id === sid && x.season_id === season && x.seat === k); return s ? { id: s.discord_id, name: s.name } : null; };
   const series = [], shows = [];
   for (const sr of list) {
-    const ss = await seatSeasons(db, sr.id);
+    const rows = await listSchedule(db, sr.id), ss = await seatSeasons(db, sr.id, rows, now);
     series.push({ sr, seasons: ss.map(se => ({ id: se.id, name: se.name, upcoming: !!se.upcoming, seats: Object.fromEntries(SEATS.map(s => [s.key, seatAt(sr.id, se.id, s.key)])) })) });
-    for (const r of await listSchedule(db, sr.id)) {
+    for (const r of rows) {
       const t = Date.parse(r.starts_at);
       if ((from !== null && t < from) || (to !== null && t > to)) continue;
       const o = odd.find(x => x.schedule_id === r.id) || {};

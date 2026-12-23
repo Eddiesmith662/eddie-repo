@@ -247,3 +247,35 @@ test("the seat lists come from Discord's member list, so they have people who ha
   assert.match(back, /<option value="900000001">Pat Producer<\/option>/);
   assert.doesNotMatch(back, /<option value="900000050">/);
 });
+
+test("a finished season's seats aren't offered once the next season is added", async () => {
+  // Sports Car, Dec 22, 2026: Season 4 was over (no races left on its schedule) and still showed three seats next to
+  // the upcoming season's, where a seat taken would have put nobody on a show.
+  const s = makeSite();
+  s.env.OVERLORD_ID = "42";
+  await s.addRace({ sub: 1000, date: ago(7), track: "Finale Oval" });
+  for (const who of [PAT, ANN]) await s.signIn(who);
+  await s.signIn(OWNER);
+  await s.post("/settings", { theme: "glr", short: "GLR", producer_role: PR });
+  await s.post("/broadcast", { action: "setup", announcer_role: AN, bc_hook: "" });
+  await s.post("/test-cup/edit", { short_name: "Test Cup", slug: "test-cup", teams_form: "1", broadcast: "on", show_len: "1.5" });
+  await s.post("/test-cup/schedule", { bulk: `${day(-7)}, 8:00 PM, Finale Oval` });
+  await s.post("/broadcast", { action: "claim_open" });
+  for (const who of [PAT, ANN]) await s.signIn(who);
+  // one season, finished: it still has its seats (there's nowhere else to put a crew)
+  await as(s, OWNER);
+  assert.match(plain((await s.page("/broadcast")).html), /Test Cup Season 1 Producer Open/);
+  // the next season is added: only it has seats now
+  await s.post("/test-cup/rules", { action: "season_add", name: "2027 Season 1" });
+  let page = plain((await s.page("/broadcast")).html);
+  assert.match(page, /2027 Season 1 \(upcoming\) Producer Open/);
+  assert.doesNotMatch(page, /Test Cup Season 1 Producer/);
+  assert.match(await act(s, PAT, { action: "take", ...SEAT("producer", 500) }), /That season isn't open for seats\./);
+  assert.match(await act(s, PAT, { action: "take", ...SEAT("producer", -4242) }), /Yours: Producer for Test Cup, 2027 Season 1\./);
+  // a race still to come in the season being raced brings its seats back
+  await as(s, OWNER);
+  await s.post("/test-cup/schedule?season=500", { date: day(5), time: "20:00", track: "Extra Oval" });
+  page = plain((await s.page("/broadcast")).html);
+  assert.match(page, /Test Cup Season 1 Producer Open/);
+  assert.match(page, /2027 Season 1 \(upcoming\) Producer Pat Producer/);
+});
