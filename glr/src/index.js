@@ -48,7 +48,7 @@ import { readSchedulePicture, pictureType, PICTURE_PER_DAY, PICTURE_MAX_BYTES } 
 import { roundState, currentRound, liveRounds, saveRound, closeRound, holds, releaseHold, restoreHold, listSignups, activeOf, mineIn, signUp, withdraw, decide, release,
   changeNumber, raceFlags, entryCsv, newDriver, COMMIT, COMMIT_HINT, seriesQuestion, cleanQuestion, wantRole, applySeriesRole, retrySeriesRoles, giveWaitingRoles, closeFinishedRounds, notBack, clearRole } from "./signups.js";
 import { teamStandings, parseTeams, teamsCsv } from "./teams.js";
-import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, HOOK_RE, RACE_DAYS, setSeriesRaceDay, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
+import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, importEvent, seriesById, seasonsOf, upcomingSeason, setUpcomingSeason, removeUpcomingSeason, startUpcomingWith, HOOK_RE, fullName, setSeriesFullName, RACE_DAYS, setSeriesRaceDay, retireSeries, deleteSeries, seriesSize, setSeriesDiscord, setSeriesQuestion, placeEvent, moveSeason, pointsExtras,
   getRules, saveRules, seasonEvents, listAdjustments, addAdjustment, deleteAdjustment,
   importOverlay, listKeys, createKey, revokeKey, checkKey, deleteEvent, listFixes, fixResult, FIX_FIELDS, markOfficial, setHook, HOOKS,
   logChange, listChanges, whoName, mergeDrivers, separateDriver, aliasesOf, findDrivers,
@@ -193,7 +193,7 @@ function homePage(series, recent, user, next = new Map(), msg = "") {
   // race night picked on Edit series; series on the same night, and those with no night picked (last), go by name.
   const night = s => { const i = RACE_DAYS.indexOf(s.race_day); return i < 0 ? 7 : i; };
   const now = series.filter(s => !s.past).sort((x, y) => night(x) - night(y) || String(x.short_name).localeCompare(String(y.short_name))), past = series.filter(s => s.past);
-  const cards = list => `<div class="cards">` + list.map(s => { const e = s.latestEvent, logo = logoUrl(s); return `<a class="card${logo ? " has-logo" : ""}" href="${BASE}/${esc(s.slug)}">${logo ? `<div class="slogo"><img src="${logo}" alt="${esc(s.short_name)} logo" loading="lazy"></div>` : ""}<b>${esc(s.short_name)}</b>${s.hidden ? ` <span class="cls">Hidden</span>` : ""}<div class="full">${esc(s.name)}</div>${RACE_DAYS.includes(s.race_day) && !s.past ? `<div class="cday">${s.race_day} nights</div>` : ""}
+  const cards = list => `<div class="cards">` + list.map(s => { const e = s.latestEvent, logo = logoUrl(s); return `<a class="card${logo ? " has-logo" : ""}" href="${BASE}/${esc(s.slug)}">${logo ? `<div class="slogo"><img src="${logo}" alt="${esc(s.short_name)} logo" loading="lazy"></div>` : ""}<b>${esc(s.short_name)}</b>${s.hidden ? ` <span class="cls">Hidden</span>` : ""}<div class="full">${esc(fullName(s))}</div>${RACE_DAYS.includes(s.race_day) && !s.past ? `<div class="cday">${s.race_day} nights</div>` : ""}
       ${e ? `<div class="row"><span>Latest:</span> ${esc(e.track)}, ${day(e.start_time)}</div>
         <div class="row"><span>Won by</span> ${e.winners.map(w => (e.winners.length > 1 ? cls(w.carClass) : "") + esc(w.name)).join(" · ")}</div>` : ""}
       ${next.get(s.id) ? `<div class="row"><span>Next:</span> ${esc(next.get(s.id).track)}, ${when(next.get(s.id).starts_at)}</div>` : ""}
@@ -322,8 +322,10 @@ function driverRoleField(sr, choices) {
 
 function seriesEditPage(sr, user, err = "", queue = [], note = "", { officialRole = "", directors = [], seasons = [], others = [], size = null, roleChoices = null } = {}) {
   return page(`Edit ${sr.short_name}`, `<p class="crumb"><a href="${BASE}/">GLR</a> › <a href="${BASE}/${esc(sr.slug)}">${esc(sr.short_name)}</a></p>
-    <h1>Edit series</h1><p class="sub">${esc(sr.name)} · ${sr.past ? "past series" : `iRacing league ${sr.id}`}</p>${err ? `<div class="msg bad">${esc(err)}</div>` : ""}
+    <h1>Edit series</h1><p class="sub">${esc(fullName(sr))} · ${sr.past ? "past series" : `iRacing league ${sr.id}`}</p>${err ? `<div class="msg bad">${esc(err)}</div>` : ""}
     <form method="post"><label for="sn">Short name (shown on the site)</label><input type="text" id="sn" name="short_name" value="${esc(sr.short_name)}" maxlength="40" required>
+    <label for="fn">Full name (the line under the short name)</label><input type="text" id="fn" name="full_name" value="${esc(sr.full_name || "")}" maxlength="120" placeholder="${esc(sr.name || "")}">
+    <p class="tag">${sr.past ? "Leave it empty to show the name the series had." : `Leave it empty to show the league's name from iRacing${sr.name ? ` (${esc(sr.name)})` : ""}. One typed here is shown instead, and results files don't change it.`}</p>
     <label for="sl">Address: glrhub.app/…</label><input type="text" id="sl" name="slug" value="${esc(sr.slug)}" maxlength="40">
     <p class="tag">Changing the address breaks old links to this series. Race and driver links aren't affected.</p>
     <label for="rd">Race night</label><select id="rd" name="race_day"><option value="">Not set</option>${RACE_DAYS.map(d => `<option value="${d}"${sr.race_day === d ? " selected" : ""}>${d} nights</option>`).join("")}</select>
@@ -891,7 +893,7 @@ function seriesTabs(sr, on, seasons, seasonId, user) {
   const pick = opts.length > 1 ? `<form class="season" method="get"><select name="season" onchange="this.form.submit()">${opts.map(se =>
     `<option value="${se.id}"${se.id === seasonId ? " selected" : ""}>${esc(se.name)}${se.upcoming && seasons.length > 1 ? " (upcoming)" : ""}</option>`).join("")}</select></form>` : "";
   const logo = logoUrl(sr) ? `<img class="shlogo" src="${logoUrl(sr)}" alt="${esc(sr.short_name)} logo">` : "";
-  return `<p class="crumb"><a href="${BASE}/">GLR</a></p><div class="shead">${logo}<div><h1>${esc(sr.short_name)}${sr.past ? ` <span class="cls">Past series</span>` : ""}${sr.hidden ? ` <span class="cls">Hidden</span>` : ""}</h1><p class="sub">${esc(sr.name)}${canEdit(user, sr) ? ` · <a href="${BASE}/${esc(sr.slug)}/edit">Edit series</a> · <a href="${BASE}/${esc(sr.slug)}/embed">Embed on a website</a>` : ""}${RACE_DAYS.includes(sr.race_day) && !sr.past ? `<br><b class="rday">${sr.race_day} nights</b>` : ""}${(sr.directors || []).length ? `<br>Series Director${sr.directors.length > 1 ? "s" : ""}: ${sr.directors.map(esc).join(", ")}` : ""}</p></div></div>
+  return `<p class="crumb"><a href="${BASE}/">GLR</a></p><div class="shead">${logo}<div><h1>${esc(sr.short_name)}${sr.past ? ` <span class="cls">Past series</span>` : ""}${sr.hidden ? ` <span class="cls">Hidden</span>` : ""}</h1><p class="sub">${esc(fullName(sr))}${canEdit(user, sr) ? ` · <a href="${BASE}/${esc(sr.slug)}/edit">Edit series</a> · <a href="${BASE}/${esc(sr.slug)}/embed">Embed on a website</a>` : ""}${RACE_DAYS.includes(sr.race_day) && !sr.past ? `<br><b class="rday">${sr.race_day} nights</b>` : ""}${(sr.directors || []).length ? `<br>Series Director${sr.directors.length > 1 ? "s" : ""}: ${sr.directors.map(esc).join(", ")}` : ""}</p></div></div>
     <nav class="tabs">${t("results", "Results", "")}${t("schedule", "Schedule", "/schedule")}${t("standings", "Standings", "/standings")}${t("stats", "Stats", "/stats")}${t("drivers", "Drivers", "/drivers")}${sr.teams ? t("teams", "Teams", "/teams") : ""}${t("rules", "Rules", "/rules")}${t("penalties", "Penalties", "/penalties")}${canEdit(user, sr) ? t("director", "Director", "/director") : ""}${pick}</nav>`;
 }
 
@@ -3777,6 +3779,10 @@ const site = {
           }
           try {
             const who = `discord:${user.id}:${user.name}`;
+            if (f.has("full_name") && String(f.get("full_name") || "").trim().replace(/\s+/g, " ").slice(0, 120) !== (sr.full_name || "")) {
+              const v = await setSeriesFullName(db, sr.id, f.get("full_name"));
+              await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: v ? `Full name set to "${v}"` : "Full name cleared: iRacing's league name shows again" });
+            }
             if (f.has("race_day") && String(f.get("race_day") || "") !== (sr.race_day || "")) {
               const d = await setSeriesRaceDay(db, sr.id, f.get("race_day"));
               await logChange(db, { by: who, seriesId: sr.id, kind: "series", summary: d ? `Race night set to ${d} nights` : "Race night cleared" });

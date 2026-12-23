@@ -156,7 +156,7 @@ const ADDED = [
   ["series", "hidden", "INTEGER NOT NULL DEFAULT 0"], ["series", "logo_at", "TEXT NOT NULL DEFAULT ''"],   // Add series (Nov 2026)
   // driver onboarding (Dec 2026): the Discord role a series' drivers get, and whether the series needs a Pit Crew
   // membership. (role_id above is an older, unused column: not this.)
-  ["series", "race_day", "TEXT NOT NULL DEFAULT ''"], ["series", "broadcast", "INTEGER NOT NULL DEFAULT 0"], ["series", "show_len", "REAL NOT NULL DEFAULT 1.5"], ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
+  ["series", "race_day", "TEXT NOT NULL DEFAULT ''"], ["series", "full_name", "TEXT NOT NULL DEFAULT ''"], ["series", "broadcast", "INTEGER NOT NULL DEFAULT 0"], ["series", "show_len", "REAL NOT NULL DEFAULT 1.5"], ["series", "driver_role", "TEXT NOT NULL DEFAULT ''"], ["series", "needs_pitcrew", "INTEGER NOT NULL DEFAULT 0"],
   // reusing a league ID (Nov 2026): a series set aside as a past series, the league it had and until when; and a
   // series that took over a league ID another series had before
   // series signups, step 3 of driver onboarding (Dec 2026, signups.js): full or part time, the answer to the series'
@@ -765,6 +765,17 @@ export async function getLogo(db, id) {
 export async function setSeriesTeams(db, id, on) {
   await ensureSchema(db);
   await db.prepare(`UPDATE series SET teams = ? WHERE id = ?`).bind(on ? 1 : 0, id).run();
+}
+
+// A series' full name, the line under its short name (Dec 23, 2026). It used to be iRacing's league name and nothing
+// else, refreshed by every results file, though nothing on the site goes by it (series are matched by league ID). One
+// typed on Edit series is shown instead and results files leave it alone; cleared, iRacing's name shows again.
+export const fullName = sr => (sr && (sr.full_name || sr.name)) || "";
+export async function setSeriesFullName(db, id, name) {
+  await ensureSchema(db);
+  const v = String(name || "").trim().replace(/\s+/g, " ").slice(0, 120);
+  await db.prepare(`UPDATE series SET full_name = ? WHERE id = ?`).bind(v, id).run();
+  return v;
 }
 
 // The night a series races (Edit series; Dec 21, 2026): "" or a day of the week. Shown under the series' name as
