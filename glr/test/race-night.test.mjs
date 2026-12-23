@@ -56,3 +56,19 @@ test("someone who can't edit the series can't set it", async () => {
   await s.post("/test-cup/edit", { ...EDIT, race_day: "Monday" });
   assert.equal(day(s), "");
 });
+
+test("the Series List is in the order of the week: Monday nights first, no night last, same night by name", async () => {
+  const s = makeSite();
+  const add = (league, name, sub) => s.addRace({ sub, date: week(0), league, leagueName: `GLR ${name} SERIES`, season: league + 1, seasonName: `${name} Season 1` });
+  await add(5001, "Alpha Cup", 5101); await add(5002, "Bravo Cup", 5102); await add(5003, "Charlie Cup", 5103); await add(5004, "Delta Cup", 5104); await add(5005, "Echo Cup", 5105);
+  await s.signIn();
+  const slug = Object.fromEntries(s.DB.raw.prepare("SELECT short_name, slug FROM series").all().map(r => [r.short_name, r.slug]));
+  const set = (name, d) => s.post(`/${slug[name]}/edit`, { short_name: name, slug: slug[name], race_day: d });
+  const order = async () => [...(await s.page("/")).html.matchAll(/<a class="card[^"]*" href="\/[^"]+">(?:<div class="slogo">.*?<\/div>)?<b>([^<]+)<\/b>/g)].map(m => m[1]);
+  assert.deepEqual(await order(), ["Alpha Cup", "Bravo Cup", "Charlie Cup", "Delta Cup", "Echo Cup"]);        // nothing picked: by name, as before
+  await set("Echo Cup", "Monday"); await set("Alpha Cup", "Sunday"); await set("Delta Cup", "Wednesday"); await set("Bravo Cup", "Wednesday");
+  assert.deepEqual(await order(), ["Echo Cup", "Bravo Cup", "Delta Cup", "Alpha Cup", "Charlie Cup"]);
+  // past series keep their own list underneath, untouched
+  s.DB.raw.prepare("UPDATE series SET past = 1 WHERE short_name = 'Echo Cup'").run();
+  assert.deepEqual(await order(), ["Bravo Cup", "Delta Cup", "Alpha Cup", "Charlie Cup", "Echo Cup"]);
+});

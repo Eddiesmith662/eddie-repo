@@ -189,7 +189,10 @@ function homePage(series, recent, user, next = new Map(), msg = "") {
   msg = msg ? `<div class="msg ok">${esc(msg)}</div>` : "";
   const add = user && user.admin ? `<p><a class="btn" href="${BASE}/series/add" style="text-decoration:none;display:inline-block">Add series</a></p>` : "";
   if (!series.length) return page("VSPEED GLR", `<h1>Results</h1>${msg}<p class="sub">No races uploaded yet.</p>${add}`, { user });
-  const now = series.filter(s => !s.past), past = series.filter(s => s.past);
+  // The series being raced are in the order of the week (Dec 22, 2026): Monday nights first, through Sunday, by the
+  // race night picked on Edit series; series on the same night, and those with no night picked (last), go by name.
+  const night = s => { const i = RACE_DAYS.indexOf(s.race_day); return i < 0 ? 7 : i; };
+  const now = series.filter(s => !s.past).sort((x, y) => night(x) - night(y) || String(x.short_name).localeCompare(String(y.short_name))), past = series.filter(s => s.past);
   const cards = list => `<div class="cards">` + list.map(s => { const e = s.latestEvent, logo = logoUrl(s); return `<a class="card${logo ? " has-logo" : ""}" href="${BASE}/${esc(s.slug)}">${logo ? `<div class="slogo"><img src="${logo}" alt="${esc(s.short_name)} logo" loading="lazy"></div>` : ""}<b>${esc(s.short_name)}</b>${s.hidden ? ` <span class="cls">Hidden</span>` : ""}<div class="full">${esc(s.name)}</div>${RACE_DAYS.includes(s.race_day) && !s.past ? `<div class="cday">${s.race_day} nights</div>` : ""}
       ${e ? `<div class="row"><span>Latest:</span> ${esc(e.track)}, ${day(e.start_time)}</div>
         <div class="row"><span>Won by</span> ${e.winners.map(w => (e.winners.length > 1 ? cls(w.carClass) : "") + esc(w.name)).join(" · ")}</div>` : ""}
