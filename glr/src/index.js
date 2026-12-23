@@ -60,7 +60,7 @@ import { KINDS, AMOUNT, CHANGES_ORDER, decisionText } from "./stewards.js";
 import { PAY_START, etDate, isMonth, monthName, nextMonth, currentMonth, monthPay, yearPay, yearCsv, listRates, addRate, removeRate, addAdjustment as addPayAdjustment, addPayment, removeEntry, closeMonth, reopenMonth, setBudget } from "./pay.js";
 import { SEATS, LENGTHS, board, crewRoles, seatsOpen, takeSeat, giveUpSeat, setSeat, missNight, backNight, coverNight, setNight, setShow, setSeriesBroadcast } from "./broadcast.js";
 import { openSeatPost, resultsPost, standingsPost, teamStandingsPost, penaltyPost, fixPost, decisionPost, penaltyReportPost, enqueue, processQueue, queueFor, retryQueued, discardQueued, isRecent } from "./discord.js";
-import { computeStandings, cleanRules, DEFAULT_RULES, GLR_PLAYOFFS, GLR_TABLE, POINT_PRESETS } from "./standings.js";
+import { computeStandings, cleanRules, DEFAULT_RULES, GLR_PLAYOFFS, CHASE_PLAYOFFS, GLR_TABLE, POINT_PRESETS } from "./standings.js";
 import { pointsHealth } from "./pointscheck.js";
 import { computeStats, leaders, COLUMNS } from "./stats.js";
 import { THEMES, themeOf } from "./themes.js";
@@ -1197,10 +1197,10 @@ function roundTable(rd) {
   const statusCls = t => /Advanced|Champion/.test(t) ? "good" : /Out/.test(t) ? "bad" : "";
   let cutIdx = 0;
   if (!rd.finale && rd.spots < rd.rows.length) cutIdx = rd.rows.findIndex(r => !r.through);
-  return `<div class="wrap"><table><tr><th class="n">Pos</th><th class="n" title="Places moved since the previous race in this round">+/–</th><th>#</th><th>Driver</th><th class="n">Pts</th><th class="n">${rd.finale ? "Behind" : "To cut"}</th><th class="n">Bonus</th>
+  return `<div class="wrap"><table><tr><th class="n">Pos</th><th class="n" title="Places moved since the previous race in this round">+/–</th><th>#</th><th>Driver</th><th class="n">Pts</th><th class="n">${rd.finale || rd.last ? "Behind" : "To cut"}</th><th class="n">Bonus</th>
     <th class="n">Wins</th><th class="n">Starts</th><th>Status</th></tr>` +
     rd.rows.map((r, i) => `<tr${cutIdx > 0 && i === cutIdx ? ' class="cut"' : ""}><td class="n">${r.pos}</td>${chgCell(r.chg)}<td>${esc(r.number)}</td><td>${driverLink(r.custId, r.name)}</td>
-      <td class="n"><b>${r.points}</b></td><td class="n">${rd.finale ? (r.behind ? -r.behind : "") : r.toCut != null && !/win/.test(r.status) ? num(r.toCut) : ""}</td>
+      <td class="n"><b>${r.points}</b></td><td class="n">${rd.finale || rd.last ? (r.behind ? -r.behind : "") : r.toCut != null && !/win/.test(r.status) ? num(r.toCut) : ""}</td>
       <td class="n tag">${r.bonus || ""}${r.bonusNext > 0 && !/Out/.test(r.status || "") ? ` <span title="Bonus points for winning in this round: added when the next round starts">(+${r.bonusNext} next round)</span>` : ""}</td><td class="n">${r.wins || ""}</td><td class="n">${r.starts}</td>
       <td>${r.status ? `<span class="st ${statusCls(r.status)}">${esc(r.status)}</span>` : ""}</td></tr>`).join("") + `</table></div>`;
 }
@@ -1217,9 +1217,10 @@ function standingsBody(st) {
     const p = g.playoffs;
     if (po.enabled && p && p.started) {
       const cur = p.current;
-      const champ = cur.finale && cur.complete;
+      const champ = (cur.finale || cur.last) && cur.complete;
       body += `<h2>${esc(cur.name)}${champ ? " (final)" : ` - after race ${cur.ran} of ${cur.races}`}</h2>`;
-      if (!cur.finale) body += `<p class="tag">${cur.spots} go through to the next round${cur.winAdvances ? "; a win in this round guarantees a spot" : ""}${cur.missMustWin ? "; a driver who misses a race must win to go through" : ""}.${cur.tieAtCut ? " <b>Drivers are tied on points at the cut</b> — the Series Director settles it." : ""}</p>`;
+      if (cur.last && !cur.finale) body += `<p class="tag">No eliminations: the most points after the last race is champion.${cur.winPts && po.winBonus ? ` A win is worth ${po.winBonus} bonus points.` : ""}${cur.complete && cur.rows.some(r => r.status === "Tied for the title") ? " <b>Drivers are tied on points for the title</b>: the Series Director settles it." : ""}</p>`;
+      else if (!cur.finale) body += `<p class="tag">${cur.spots} go through to the next round${cur.winAdvances ? "; a win in this round guarantees a spot" : ""}${cur.missMustWin ? "; a driver who misses a race must win to go through" : ""}.${cur.tieAtCut ? " <b>Drivers are tied on points at the cut</b> — the Series Director settles it." : ""}</p>`;
       body += roundTable(cur);
       for (const rd of [...p.rounds].reverse().slice(1)) {
         const out = p.eliminated.filter(x => x.outIn === rd.name);
@@ -1263,7 +1264,7 @@ function standingsCard(sr, season, st, origin) {
     const p = g.playoffs, klass = st.groups.length > 1 ? `${esc(g.carClass || "")} · ` : "";
     if (po.enabled && p && p.started) {
       const cur = p.current;
-      inner += `<h2>${klass}${esc(cur.name)}${cur.finale && cur.complete ? " (final)" : ` - after race ${cur.ran} of ${cur.races}`}</h2>` + roundTable({ ...cur, rows: cur.rows.slice(0, CARD_ROWS) });
+      inner += `<h2>${klass}${esc(cur.name)}${(cur.finale || cur.last) && cur.complete ? " (final)" : ` - after race ${cur.ran} of ${cur.races}`}</h2>` + roundTable({ ...cur, rows: cur.rows.slice(0, CARD_ROWS) });
       cut += Math.max(0, cur.rows.length - CARD_ROWS);
     } else {
       const cutAfter = po.enabled ? cutRow(g) : 0;
@@ -1334,8 +1335,8 @@ function rulesSummary(rules, events) {
     h += `<p><b>Playoffs:</b> after ${po.regularRaces} regular-season races, ${po.field} drivers${po.minStarts ? ` with at least ${po.minStarts} starts` : ""} go into the playoffs: ${po.winIn ? "every regular-season winner, then the best of the rest on points" : "the top on points"}.`;
     if (po.seedBonus.length || po.winBonus) h += ` Bonus points: ${[po.seedBonus.length && `${po.seedBonus.join("/")} for finishing ${po.seedBonus.map((_, i) => i + 1).join("/")} in the regular season`, po.winBonus && `${po.winBonus} per win`].filter(Boolean).join(", ")}.`;
     h += `</p><div class="wrap"><table><tr><th>Round</th><th class="n">Races</th><th class="n">Drivers</th><th class="n">Points reset to</th><th>Bonuses</th><th>Notes</th></tr>` +
-      po.rounds.map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.races}</td><td class="n">${r.drivers}</td><td class="n">${r.reset}</td><td>${r.bonuses ? "Added" : "None"}</td>
-        <td>${[r.finale && "Best finisher is champion", !r.finale && r.winAdvances && "A win goes through", r.missMustWin && "Miss a race: must win"].filter(Boolean).join(" · ")}</td></tr>`).join("") + `</table></div>`;
+      po.rounds.map((r, i) => `<tr><td>${esc(r.name)}</td><td class="n">${r.races}</td><td class="n">${r.drivers}</td><td class="n">${r.reset}</td><td>${r.bonuses ? "Added" : "None"}</td>
+        <td>${[r.finale && "Best finisher is champion", !r.finale && i === po.rounds.length - 1 && "Most points is champion", !r.finale && i < po.rounds.length - 1 && r.winAdvances && "A win goes through", i < po.rounds.length - 1 && r.missMustWin && "Miss a race: must win", r.winPts && po.winBonus && `A win adds ${po.winBonus} straight away`].filter(Boolean).join(" · ")}</td></tr>`).join("") + `</table></div>`;
   }
   return h + `</div>`;
 }
@@ -1343,7 +1344,7 @@ function rulesSummary(rules, events) {
 function rulesForm(rules, events) {
   const p = rules.points, b = rules.bonus, po = rules.playoffs;
   const n = (name, v, label) => `<label>${label}<br><input type="number" name="${name}" value="${esc(v)}"></label>`;
-  const rounds = [...po.rounds]; while (rounds.length < 5) rounds.push({ name: "", races: "", drivers: "", reset: "", bonuses: false, winAdvances: true, missMustWin: true, finale: false });
+  const rounds = [...po.rounds]; while (rounds.length < 5) rounds.push({ name: "", races: "", drivers: "", reset: "", bonuses: false, winAdvances: true, missMustWin: true, finale: false, winPts: false });
   return `<form method="post" id="rf">
   <fieldset><legend>Points</legend>
     ${p.source === "iracing" ? `<label class="chk"><input type="radio" name="source" value="iracing" checked> iRacing's league points (as set in the iRacing league). Points only arrive with the uploaded iRacing results file: a race sent by the overlay or race control scores 0 for everyone until then.</label>
@@ -1372,24 +1373,27 @@ function rulesForm(rules, events) {
   </fieldset>
   <fieldset><legend>Playoffs</legend>
     <label class="chk"><input type="checkbox" name="po" id="po"${po.enabled ? " checked" : ""}> This season has playoffs</label>
-    <p><button type="button" class="btn ghost" id="glr">Fill in the GLR playoff format</button></p>
+    <p><button type="button" class="btn ghost" id="chase">Fill in the NASCAR Chase format</button> <button type="button" class="btn ghost" id="glr">Fill in the GLR playoff format</button></p>
+    <p class="tag" style="white-space:normal">The Chase: after 10 races the top 12 on points are reset to 1,000 and race the last 5 for the title, with no eliminations; every win is worth 2 bonus points. Its button also fills in the Chase's race points (45, 42, 41…) and bonuses above. Nothing is saved until you press Save rules.</p>
     <div class="grid">${n("regularRaces", po.regularRaces, "Regular season races")}${n("minStarts", po.minStarts, "Minimum starts")}${n("field", po.field, "Drivers in")}${n("winBonus", po.winBonus, "Bonus per win")}</div>
     <label class="chk"><input type="checkbox" name="winIn"${po.winIn ? " checked" : ""}> A regular-season win gets a driver in (if they have the minimum starts)</label>
     <label for="seed">Bonus for regular-season 1st, 2nd, 3rd… (commas)</label><input type="text" id="seed" name="seedBonus" value="${esc(po.seedBonus.join(", "))}">
-    <div class="wrap" style="margin-top:12px"><table><tr><th>Round name</th><th>Races</th><th>Drivers</th><th>Reset to</th><th>Add bonuses</th><th>Win goes through</th><th>Miss = must win</th><th>Final</th></tr>
+    <div class="wrap" style="margin-top:12px"><table><tr><th>Round name</th><th>Races</th><th>Drivers</th><th>Reset to</th><th>Add bonuses</th><th>Win goes through</th><th>Miss = must win</th><th>Final</th><th title="A win in this round adds the Bonus per win to the driver's points straight away">Win bonus now</th></tr>
     ${rounds.map((r, i) => `<tr><td><input type="text" name="r${i}_name" value="${esc(r.name)}" style="width:150px"></td><td><input type="number" name="r${i}_races" value="${esc(r.races)}" style="width:64px"></td>
       <td><input type="number" name="r${i}_drivers" value="${esc(r.drivers)}" style="width:64px"></td><td><input type="number" name="r${i}_reset" value="${esc(r.reset)}"></td>
       <td><input type="checkbox" name="r${i}_bonuses"${r.bonuses ? " checked" : ""}></td><td><input type="checkbox" name="r${i}_win"${r.winAdvances ? " checked" : ""}></td>
-      <td><input type="checkbox" name="r${i}_miss"${r.missMustWin ? " checked" : ""}></td><td><input type="checkbox" name="r${i}_final"${r.finale ? " checked" : ""}></td></tr>`).join("")}
-    </table></div><p class="tag">Leave a round's name and races empty to not use it. "Drivers" is how many start the round.</p>
+      <td><input type="checkbox" name="r${i}_miss"${r.missMustWin ? " checked" : ""}></td><td><input type="checkbox" name="r${i}_final"${r.finale ? " checked" : ""}></td><td><input type="checkbox" name="r${i}_winpts"${r.winPts ? " checked" : ""}></td></tr>`).join("")}
+    </table></div><p class="tag" style="white-space:normal">Leave a round's name and races empty to not use it. "Drivers" is how many start the round. "Final": the best finisher in the round's last race is champion. A last round that isn't a final is decided on points: nobody is cut, and the most points after its last race is champion. "Win bonus now": a win in the round adds the Bonus per win straight away.</p>
   </fieldset>
   <p><button class="btn">Save rules</button></p></form>
 <script>
-const G=${JSON.stringify(GLR_PLAYOFFS)},F=document.getElementById('rf');
-document.getElementById('glr').onclick=()=>{const s=(k,v)=>{const e=F.elements[k];if(e.type==='checkbox')e.checked=!!v;else e.value=v;};
+const F=document.getElementById('rf');
+const fillPlayoffs=G=>{const s=(k,v)=>{const e=F.elements[k];if(e.type==='checkbox')e.checked=!!v;else e.value=v;};
   s('po',1);s('regularRaces',G.regularRaces);s('minStarts',G.minStarts);s('field',G.field);s('winBonus',G.winBonus);s('seedBonus',G.seedBonus.join(', '));s('winIn',G.winIn);
   for(let i=0;i<5;i++){const r=G.rounds[i]||{name:'',races:'',drivers:'',reset:'',bonuses:0,winAdvances:1,missMustWin:1,finale:0};
-    s('r'+i+'_name',r.name);s('r'+i+'_races',r.races);s('r'+i+'_drivers',r.drivers);s('r'+i+'_reset',r.reset);s('r'+i+'_bonuses',r.bonuses);s('r'+i+'_win',r.winAdvances);s('r'+i+'_miss',r.missMustWin);s('r'+i+'_final',r.finale);}};
+    s('r'+i+'_name',r.name);s('r'+i+'_races',r.races);s('r'+i+'_drivers',r.drivers);s('r'+i+'_reset',r.reset);s('r'+i+'_bonuses',r.bonuses);s('r'+i+'_win',r.winAdvances);s('r'+i+'_miss',r.missMustWin);s('r'+i+'_final',r.finale);s('r'+i+'_winpts',r.winPts);}};
+document.getElementById('glr').onclick=()=>fillPlayoffs(${JSON.stringify(GLR_PLAYOFFS)});
+document.getElementById('chase').onclick=()=>{fillPlayoffs(${JSON.stringify(CHASE_PLAYOFFS)});const p=document.querySelector('[data-preset=chase]');if(p)p.click();};
 </script>`;
 }
 
@@ -1399,7 +1403,7 @@ function rulesFromForm(f, events) {
   const rounds = [];
   for (let i = 0; i < 5; i++) if (String(f.get(`r${i}_name`) || "").trim() || Number(f.get(`r${i}_races`)) > 0)
     rounds.push({ name: f.get(`r${i}_name`), races: f.get(`r${i}_races`), drivers: f.get(`r${i}_drivers`), reset: f.get(`r${i}_reset`),
-      bonuses: !!f.get(`r${i}_bonuses`), winAdvances: !!f.get(`r${i}_win`), missMustWin: !!f.get(`r${i}_miss`), finale: !!f.get(`r${i}_final`) });
+      bonuses: !!f.get(`r${i}_bonuses`), winAdvances: !!f.get(`r${i}_win`), missMustWin: !!f.get(`r${i}_miss`), finale: !!f.get(`r${i}_final`), winPts: !!f.get(`r${i}_winpts`) });
   return cleanRules({
     points: { source: f.get("source"), table: list(f.get("table")), others: f.get("others"), zeroLaps: !!f.get("zero_laps") },
     bonus: { win: f.get("b_win"), pole: f.get("b_pole"), led: f.get("b_led"), mostLed: f.get("b_mostLed"), fastLap: f.get("b_fastLap") },
@@ -1703,10 +1707,10 @@ function standingsWidget(sr, season, st, rows, cls) {
     const p = g.playoffs;
     if (po.enabled && p && p.started) {
       const cur = p.current, cutAt = !cur.finale && cur.spots < cur.rows.length ? cur.rows.findIndex(r => !r.through) : -1;
-      body += `<div class="tag" style="margin:-2px 0 6px">${esc(cur.name)}${cur.finale && cur.complete ? " · final" : ` - after race ${cur.ran} of ${cur.races}`}</div>`;
-      body += `<div class="box"><table><tr><th class="n">Pos</th><th></th><th>Driver</th><th class="n">Pts</th><th class="n">${cur.finale ? "Behind" : "To cut"}</th><th></th></tr>` +
+      body += `<div class="tag" style="margin:-2px 0 6px">${esc(cur.name)}${(cur.finale || cur.last) && cur.complete ? " · final" : ` - after race ${cur.ran} of ${cur.races}`}</div>`;
+      body += `<div class="box"><table><tr><th class="n">Pos</th><th></th><th>Driver</th><th class="n">Pts</th><th class="n">${cur.finale || cur.last ? "Behind" : "To cut"}</th><th></th></tr>` +
         cur.rows.slice(0, rows).map((r, i) => `<tr${i === cutAt ? ' class="cut"' : ""}><td class="n">${r.pos}</td>${chgCell(r.chg)}<td class="nm">${r.number ? `<span class="tag">#${esc(r.number)}</span> ` : ""}${wDriver(r.custId, r.name)}</td>
-          <td class="n"><b>${r.points}</b></td><td class="n">${cur.finale ? (r.behind ? -r.behind : "") : r.toCut != null && !/win/.test(r.status) ? (r.toCut > 0 ? "+" : "") + r.toCut : ""}</td>
+          <td class="n"><b>${r.points}</b></td><td class="n">${cur.finale || cur.last ? (r.behind ? -r.behind : "") : r.toCut != null && !/win/.test(r.status) ? (r.toCut > 0 ? "+" : "") + r.toCut : ""}</td>
           <td>${r.status ? `<span class="st ${/Advanced|Champion/.test(r.status) ? "good" : /Out/.test(r.status) ? "bad" : ""}">${esc(r.status)}</span>` : ""}</td></tr>`).join("") + `</table></div>`;
     } else {
       const cut = po.enabled ? cutRow(g) : 0;

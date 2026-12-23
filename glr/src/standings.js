@@ -50,6 +50,8 @@ export const POINT_PRESETS = {
   imsa: { name: "IMSA", table: [350, 320, 300, 280, 260, ...Array.from({ length: 25 }, (_, i) => 250 - 10 * i)], others: 10,
     qualifying: [35, 32, 30, 28, 26, ...Array.from({ length: 25 }, (_, i) => 25 - i)], bonus: { win: 0, pole: 0, led: 0, mostLed: 0, fastLap: 0 }, byClass: true },
   nascar: { name: "NASCAR", table: GLR_TABLE, others: 0, qualifying: [], bonus: { win: 0, pole: 1, led: 1, mostLed: 1, fastLap: 0 } },
+  // the 2026 Chase format's race points: 45 for the win, 42 for second, one less for each place after (Dec 23, 2026)
+  chase: { name: "NASCAR Chase", table: [45, 42, ...Array.from({ length: 41 }, (_, i) => 41 - i)], others: 1, qualifying: [], bonus: { win: 0, pole: 1, led: 1, mostLed: 1, fastLap: 0 } },
 };
 
 export const GLR_PLAYOFFS = {
@@ -59,6 +61,15 @@ export const GLR_PLAYOFFS = {
     { name: "Round of 8", races: 2, drivers: 8, reset: 2000, bonuses: true, winAdvances: true, missMustWin: true, finale: false },
     { name: "Championship", races: 1, drivers: 4, reset: 3000, bonuses: false, winAdvances: true, missMustWin: true, finale: true },
   ],
+};
+
+// The Chase (Dec 23, 2026): GLR dropped the three elimination rounds for the 2026 NASCAR format. After 10 races the top
+// 12 on points (a win no longer gets a driver in) are reset to 1,000 and race the last 5 for the title. There are no
+// eliminations and no final: the most points after the last race is champion. Every win is worth 2 bonus points:
+// regular-season wins are added at the reset, and a win in the Chase is added straight away (winPts).
+export const CHASE_PLAYOFFS = {
+  enabled: true, regularRaces: 10, minStarts: 7, field: 12, seedBonus: [], winBonus: 2, winIn: false,
+  rounds: [{ name: "Chase", races: 5, drivers: 12, reset: 1000, bonuses: true, winAdvances: false, missMustWin: false, finale: false, winPts: true }],
 };
 
 const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
@@ -84,7 +95,8 @@ export function cleanRules(r) {
       out: (Array.isArray(po.out) ? po.out : []).map(o => ({ cust: int(o && o.cust), reason: String((o && o.reason) || "").slice(0, 120) })).filter(o => o.cust).slice(0, 50),
       rounds: (Array.isArray(po.rounds) ? po.rounds : []).filter(x => x && int(x.races) > 0).slice(0, 10).map((x, i) => ({
         name: String(x.name || `Round ${i + 1}`).slice(0, 40), races: Math.max(1, int(x.races)), drivers: Math.max(1, int(x.drivers)),
-        reset: int(x.reset), bonuses: !!x.bonuses, winAdvances: x.winAdvances !== false, missMustWin: x.missMustWin !== false, finale: !!x.finale })),
+        reset: int(x.reset), bonuses: !!x.bonuses, winAdvances: x.winAdvances !== false, missMustWin: x.missMustWin !== false, finale: !!x.finale,
+        winPts: !!x.winPts })),          // a win in this round adds the win bonus to the driver's points straight away
     },
   };
 }
@@ -211,7 +223,8 @@ function standingsFor(rules, races) {
       const fin = ran.map(r => (r.by.get(id) || {}).pos).filter(Boolean);
       return { custId: id, name: reg.name, number: reg.number, wins: (all.get(id) || reg).wins, starts: (all.get(id) || reg).starts,
         top5: (all.get(id) || reg).top5, top10: (all.get(id) || reg).top10, lapsLed: (all.get(id) || reg).lapsLed, finishes: (all.get(id) || reg).finishes,
-        bonus: rd.bonuses ? bonus.get(id) || 0 : 0, roundPts: pts, points: rd.reset + (rd.bonuses ? bonus.get(id) || 0 : 0) + pts,
+        bonus: (rd.bonuses ? bonus.get(id) || 0 : 0) + (rd.winPts ? po.winBonus * roundWins : 0), roundPts: pts,
+        points: rd.reset + (rd.bonuses ? bonus.get(id) || 0 : 0) + (rd.winPts ? po.winBonus * roundWins : 0) + pts,
         bonusNext: next && next.bonuses ? po.winBonus * roundWins : 0, won, missed: started < ran.length, best: fin.length ? Math.min(...fin) : 999 };
     });
     const complete = ran.length >= rd.races;
@@ -221,7 +234,7 @@ function standingsFor(rules, races) {
       rows.sort((a, b) => complete ? a.best - b.best || b.points - a.points : b.points - a.points || a.name.localeCompare(b.name));
       rows.forEach((r, i) => { r.pos = i + 1; r.status = complete ? (i === 0 ? "Champion" : "") : ""; });
       const top = rows.length ? rows[0].points : 0; rows.forEach(r => { r.behind = top - r.points; });
-      rounds.push({ ...rd, index: k, rows, ran: ran.length, complete, events: evs.map(r => r.ev.subsession_id) });
+      rounds.push({ ...rd, index: k, last: true, rows, ran: ran.length, complete, events: evs.map(r => r.ev.subsession_id) });
       break;
     }
     rank(rows, rules.ties);
@@ -233,13 +246,21 @@ function standingsFor(rules, races) {
     for (const r of rows) {
       r.through = through.has(r.custId);
       r.status = r.won && rd.winAdvances ? "Advanced (win)" : rd.missMustWin && r.missed ? (complete ? "Out (missed a race)" : "Must win") : "";
-      r.toCut = cutRow ? r.points - cutRow.points : null;
+      r.toCut = next && cutRow ? r.points - cutRow.points : null;
       // level on points across the cut line: shown as a tie for officials to settle, not decided by name
       if (ran.length && cutRow && !r.status && open.includes(r) && r.points === cutRow.points && open.some(o => o !== r && o.points === r.points && through.has(o.custId) !== through.has(r.custId)))
         r.status = "Tied at the cut";
     }
     rd.tieAtCut = rows.some(r => r.status === "Tied at the cut");
-    rounds.push({ ...rd, index: k, rows, ran: ran.length, complete, spots, events: evs.map(r => r.ev.subsession_id) });
+    // The last round, when it isn't a final (the Chase): nobody is cut, and the most points after its last race is
+    // champion. Drivers level on points at the top are shown as tied, for the officials to settle.
+    if (!next) {
+      const top = rows.length ? rows[0].points : 0, lead = rows.filter(r => r.pos === 1);
+      for (const r of rows) { r.behind = top - r.points; if (r.status === "Tied at the cut") r.status = ""; }
+      rd.tieAtCut = false;
+      if (complete) for (const r of lead) r.status = lead.length === 1 ? "Champion" : "Tied for the title";
+    }
+    rounds.push({ ...rd, index: k, last: !next, rows, ran: ran.length, complete, spots, events: evs.map(r => r.ev.subsession_id) });
     if (!complete) break;
     eliminated.unshift(...rows.filter(r => !r.through).map(r => ({ ...r, outIn: rd.name })));
     inRound = rows.filter(r => r.through).map(r => r.custId);

@@ -149,7 +149,7 @@ test("iRacing's league points is only offered to a season already on it; once le
 
 test("the Rules form has US Open Wheel, IMSA and NASCAR buttons that fill in our own points table", async () => {
   const { POINT_PRESETS: P, GLR_TABLE } = await import("../src/standings.js");
-  assert.deepEqual(Object.values(P).map(p => p.name), ["US Open Wheel", "IMSA", "NASCAR"]);
+  assert.deepEqual(Object.values(P).map(p => p.name), ["US Open Wheel", "IMSA", "NASCAR", "NASCAR Chase"]);     // NASCAR Chase: Dec 23, 2026, see chase.test.mjs
   assert.deepEqual([P.openwheel.table.slice(0, 11), P.openwheel.table.at(-1), P.openwheel.table.length, P.openwheel.others], [[50, 40, 35, 32, 30, 28, 26, 24, 22, 20, 19], 6, 24, 5]);
   assert.deepEqual(P.openwheel.bonus, { win: 0, pole: 1, led: 1, mostLed: 2, fastLap: 0 });
   assert.deepEqual([P.imsa.table.slice(0, 7), P.imsa.table.at(-1), P.imsa.table.length, P.imsa.others], [[350, 320, 300, 280, 260, 250, 240], 10, 30, 10]);
