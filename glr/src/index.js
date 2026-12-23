@@ -1354,7 +1354,8 @@ function rulesForm(rules, events) {
     <script>{const PS=${JSON.stringify(POINT_PRESETS)};document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{const p=PS[b.dataset.preset],f=document.getElementById('rf'),set=(n,v)=>{f.elements[n].value=v};
       f.querySelector('input[name=source][value=table]').checked=true;set('table',p.table.join(', '));set('others',p.others);set('qualifying',p.qualifying.join(', '));
       for(const k of ['win','pole','led','mostLed','fastLap'])set('b_'+k,p.bonus[k]||0);if(p.byClass)f.elements.byClass.checked=true;
-      document.getElementById('pmsg').textContent='Filled in with '+p.name+': points table, every other finisher, qualifying points and bonus points'+(p.byClass?', and standings per class ticked':'')+'. Not saved yet: check them, then press Save.';})}</script>
+      document.getElementById('pmsg').textContent='Filled in with '+p.name+': points table, every other finisher, qualifying points and bonus points'+(b.dataset.preset==='chase'&&window.fillChase?', and the Chase in the playoff section further down (2 bonus points per win is its Bonus per win box)':'')+(p.byClass?', and standings per class ticked':'')+'. Not saved yet: check them, then press Save.';
+      if(b.dataset.preset==='chase'&&window.fillChase)window.fillChase();})}</script>
     <label class="chk"><input type="radio" name="source" value="field"${p.source === "field" ? " checked" : ""}> Warrior Series Points - By the size of the field: one point per car that completed a lap for 1st, one less for each place after, down to 1 for the last of them; a car with 0 laps scores nothing</label>
     <label for="tbl">Points for 1st, 2nd, 3rd… (commas)</label><input type="text" id="tbl" name="table" value="${esc((p.table.length ? p.table : GLR_TABLE).join(", "))}" style="max-width:100%">${p.table.length ? "" : `
     <p class="tag">Filled in with the GLR table (46 for the win, then 42, 41, 40 and one less per place). Change it if this series scores differently. It's used once you pick "Our own points table" and save.</p>`}
@@ -1375,7 +1376,8 @@ function rulesForm(rules, events) {
     <label class="chk"><input type="checkbox" name="po" id="po"${po.enabled ? " checked" : ""}> This season has playoffs</label>
     <p><button type="button" class="btn ghost" id="chase">Fill in the NASCAR Chase format</button> <button type="button" class="btn ghost" id="glr">Fill in the GLR playoff format</button></p>
     <p class="tag" style="white-space:normal">The Chase: after 10 races the top 12 on points are reset to 1,000 and race the last 5 for the title, with no eliminations; every win is worth 2 bonus points. Its button also fills in the Chase's race points (45, 42, 41…) and bonuses above. Nothing is saved until you press Save rules.</p>
-    <div class="grid">${n("regularRaces", po.regularRaces, "Regular season races")}${n("minStarts", po.minStarts, "Minimum starts")}${n("field", po.field, "Drivers in")}${n("winBonus", po.winBonus, "Bonus per win")}</div>
+    <p class="tag" style="white-space:normal"><b>Where the 2 points per win is:</b> the <b>Bonus per win</b> box just below, not the Win box under "Bonus points (each race)", which stays 0. Regular-season wins are added to the 1,000 at the reset, and with "Win bonus now" ticked a win in the Chase adds 2 straight away. A 2 in the Win box would add 2 to every race win's points instead, in the regular season too. <span id="chmsg"></span></p>
+    <div class="grid">${n("regularRaces", po.regularRaces, "Regular season races")}${n("minStarts", po.minStarts, "Minimum starts")}${n("field", po.field, "Drivers in")}${n("winBonus", po.winBonus, "Bonus per win (playoff points)")}</div>
     <label class="chk"><input type="checkbox" name="winIn"${po.winIn ? " checked" : ""}> A regular-season win gets a driver in (if they have the minimum starts)</label>
     <label for="seed">Bonus for regular-season 1st, 2nd, 3rd… (commas)</label><input type="text" id="seed" name="seedBonus" value="${esc(po.seedBonus.join(", "))}">
     <div class="wrap" style="margin-top:12px"><table><tr><th>Round name</th><th>Races</th><th>Drivers</th><th>Reset to</th><th>Add bonuses</th><th>Win goes through</th><th>Miss = must win</th><th>Final</th><th title="A win in this round adds the Bonus per win to the driver's points straight away">Win bonus now</th></tr>
@@ -1393,7 +1395,8 @@ const fillPlayoffs=G=>{const s=(k,v)=>{const e=F.elements[k];if(e.type==='checkb
   for(let i=0;i<5;i++){const r=G.rounds[i]||{name:'',races:'',drivers:'',reset:'',bonuses:0,winAdvances:1,missMustWin:1,finale:0};
     s('r'+i+'_name',r.name);s('r'+i+'_races',r.races);s('r'+i+'_drivers',r.drivers);s('r'+i+'_reset',r.reset);s('r'+i+'_bonuses',r.bonuses);s('r'+i+'_win',r.winAdvances);s('r'+i+'_miss',r.missMustWin);s('r'+i+'_final',r.finale);s('r'+i+'_winpts',r.winPts);}};
 document.getElementById('glr').onclick=()=>fillPlayoffs(${JSON.stringify(GLR_PLAYOFFS)});
-document.getElementById('chase').onclick=()=>{fillPlayoffs(${JSON.stringify(CHASE_PLAYOFFS)});const p=document.querySelector('[data-preset=chase]');if(p)p.click();};
+window.fillChase=()=>{fillPlayoffs(${JSON.stringify(CHASE_PLAYOFFS)});const m=document.getElementById('chmsg');if(m)m.textContent='Filled in: 10 regular-season races, the top 12 on points, 2 bonus points per win, and one Chase round of 5 races reset to 1,000. Not saved yet: check them, then press Save rules.';};
+document.getElementById('chase').onclick=()=>{const p=document.querySelector('[data-preset=chase]');if(p)p.click();else window.fillChase();};
 </script>`;
 }
 

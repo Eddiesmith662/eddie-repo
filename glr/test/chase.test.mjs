@@ -123,3 +123,20 @@ test("on the site: the Rules tab's Chase button, saving the format, and the stan
   assert.match(page, /Chase \(final\)/);
   assert.match(page, /Racer B 1250 .{0,40}Champion/);
 });
+
+test("either Chase button fills in the whole format, and the form says where the 2 points per win is", async () => {
+  // Dec 23, 2026: the points button named NASCAR Chase only filled in the race points, so the 2 per win looked missing
+  // (it's the playoff section's Bonus per win box, not the Win box under Bonus points).
+  const s = makeSite();
+  await s.addRace({ sub: 1000, date: week(0) });
+  await s.signIn();
+  const form = (await s.page("/test-cup/rules")).html;
+  assert.match(form, /if\(b\.dataset\.preset==='chase'&&window\.fillChase\)window\.fillChase\(\);/);       // the points button fills the playoff boxes too
+  assert.match(form, /window\.fillChase=\(\)=>\{fillPlayoffs\(\{"enabled":true,"regularRaces":10,"minStarts":7,"field":12,"seedBonus":\[\],"winBonus":2,"winIn":false,/);
+  assert.match(form, /document\.getElementById\('chase'\)\.onclick=\(\)=>\{const p=document\.querySelector\('\[data-preset=chase\]'\);if\(p\)p\.click\(\);else window\.fillChase\(\);\};/);
+  const page = plain(form);
+  assert.match(page, /Where the 2 points per win is: the Bonus per win box just below, not the Win box under "Bonus points \(each race\)", which stays 0\./);
+  assert.match(page, /Bonus per win \(playoff points\)/);
+  // the page's scripts are sound JavaScript
+  for (const m of form.matchAll(/<script>([\s\S]*?)<\/script>/g)) assert.doesNotThrow(() => new Function(m[1]), m[1].slice(0, 60));
+});
