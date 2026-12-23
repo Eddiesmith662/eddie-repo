@@ -279,3 +279,30 @@ test("a finished season's seats aren't offered once the next season is added", a
   assert.match(page, /Test Cup Season 1 Producer Open/);
   assert.match(page, /2027 Season 1 \(upcoming\) Producer Pat Producer/);
 });
+
+test("Set-up has Send a test post: one marked message to the crew channel, and a plain answer if Discord refuses", async () => {
+  const s = await setup();
+  await as(s, OWNER);
+  assert.match((await s.page("/broadcast")).html, /value="hook_test"/);
+  s.sent.length = 0;
+  assert.match(await act(s, OWNER, { action: "hook_test" }), /Sent: a test post is in the crew channel\. Check Discord\./);
+  const posts = s.sent.filter(p => p.url.startsWith(HOOK));
+  assert.equal(posts.length, 1);
+  const body = JSON.parse(posts[0].body);
+  assert.equal(body.embeds[0].title, "Test post from GLR HUB");
+  assert.match(body.embeds[0].description, /open-seat posts for the broadcast crew will appear in this channel\.\n\n\[Open the Broadcast page\]\(https:\/\/glrhub\.app\/broadcast\)/);
+  assert.deepEqual(body.allowed_mentions, { parse: [] });                         // it pings nobody
+  assert.doesNotMatch(posts[0].body, /\$|rate|pay/i);
+  // nothing on the site changed
+  assert.deepEqual(seats(s), []); assert.deepEqual(nights(s), []);
+  // Discord says the webhook is gone
+  const real = globalThis.fetch;
+  globalThis.fetch = async (u, init) => String(u).startsWith(HOOK) ? new Response("{}", { status: 404 }) : real(u, init);
+  assert.match(await act(s, OWNER, { action: "hook_test" }), /Discord doesn't know that webhook any more \(was it deleted\?\)\. Paste a new link in Set-up\./);
+  globalThis.fetch = real;
+  // only the site owner, and only with a webhook saved
+  assert.match(await act(s, PAT, { action: "hook_test" }), /Only the site owner can do that\./);
+  await act(s, OWNER, { action: "setup", announcer_role: AN, bc_hook: "", hook_off: "on" });
+  assert.doesNotMatch((await s.page("/broadcast")).html, /value="hook_test"/);
+  assert.match(await act(s, OWNER, { action: "hook_test" }), /Save a crew channel webhook first\./);
+});

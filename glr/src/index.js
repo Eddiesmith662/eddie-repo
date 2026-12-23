@@ -2037,7 +2037,7 @@ function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [],
   const me = String(user.id), boss = !!user.overlord, hid = (a, o = {}) => `<input type="hidden" name="action" value="${a}">${Object.entries(o).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("")}`;
   const roleName = r => r === "producer" ? "GLR Producer" : "GLR Announcer", pick = (role, cur = "") => people.filter(p => p[role] || p.id === cur).map(p => `<option value="${esc(p.id)}"${p.id === cur ? " selected" : ""}>${esc(p.name)}</option>`).join("");
   let body = BC_CSS + `<h1>Broadcast</h1><p class="sub">Who produces and announces each broadcast race. Take a season seat and you're on every race of that season; if you have to miss a night, say so here and someone can cover it.</p>`;
-  if (msg) body += `<div class="msg ${/^(Yours|Done|Saved|Opened|Closed|Given|Thanks|You're)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
+  if (msg) body += `<div class="msg ${/^(Yours|Done|Saved|Sent|Opened|Closed|Given|Thanks|You're)/.test(msg) ? "ok" : "bad"}">${esc(msg)}</div>`;
   if (!can.producer && !can.announcer) body += `<p class="hint">You can see the crew, but taking a seat needs the GLR Producer or GLR Announcer role in Discord.</p>`;
   const live = b.shows.filter(sh => !sh.off && !sh.past);
 
@@ -2085,6 +2085,7 @@ function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [],
     <p class="tag" style="white-space:normal">${setup.hook ? "A webhook is saved." : "No webhook yet, so nothing is posted."} When a seat opens for one night, the site posts it in that channel with a link back here. In Discord: the channel's settings › Integrations › Webhooks › New Webhook › Copy Webhook URL.</p>
     ${setup.hook ? `<label class="chk"><input type="checkbox" name="hook_off"> Stop posting (remove the saved webhook)</label>` : ""}
     <p><button class="btn">Save set-up</button></p></form>
+    ${setup.hook ? `<form method="post" action="#setup" style="margin:10px 0">${hid("hook_test")}<button class="btn ghost">Send a test post</button> <span class="tag">Posts one message marked as a test in the crew channel, to check the webhook. Nothing on the site changes.</span></form>` : ""}
     <p class="tag" style="white-space:normal">Which series are broadcast, and each one's usual show length, are on that series' Edit series page.</p>`;
   return page("Broadcast", body, { user });
 }
@@ -2955,6 +2956,17 @@ const site = {
                 did.push(`${r.seat} ${r.did}`); await log(r.show.sr.id, `${r.seat} for ${at(r.show)} ${r.did}`);
                 if (r.opened) told = await tell(r.show, r.seat, r.outName); }
               msg = did.length ? `Saved: ${did.join("; ")}.${told}` : "Saved: nothing changed."; }
+            else if (a === "hook_test") {
+              // one clearly marked post, sent straight away (not queued), so the answer here says whether Discord took it
+              const hook = await getSetting(db, "bc_hook");
+              if (!hook) throw new Error("Save a crew channel webhook first.");
+              let res = null;
+              try { res = await fetch(`${hook}?wait=true`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(8000),
+                body: JSON.stringify({ username: "GLR HUB", allowed_mentions: { parse: [] }, embeds: [{ title: "Test post from GLR HUB", url: `${url.origin}${BASE}/broadcast`, color: 0xFF0D40,
+                  description: `If you can see this, open-seat posts for the broadcast crew will appear in this channel.\n\n[Open the Broadcast page](${url.origin}${BASE}/broadcast)`, footer: { text: "GLR HUB · this is only a test" } }] }) }); } catch { res = null; }
+              await logChange(db, { by, kind: "broadcast", summary: res && res.ok ? "Broadcast crew channel: test post sent" : `Broadcast crew channel: test post failed (${res ? res.status : "no answer"})` });
+              msg = res && res.ok ? "Sent: a test post is in the crew channel. Check Discord." : !res ? "Discord didn't answer. Try again in a minute."
+                : [401, 403, 404].includes(res.status) ? "Discord doesn't know that webhook any more (was it deleted?). Paste a new link in Set-up." : `Discord answered ${res.status}, so the test didn't go through.`; }
             else if (a === "setup") { const an = String(f.get("announcer_role") || "").trim(), hook = String(f.get("bc_hook") || "").trim(), did = [];
               if (an && !isRoleId(an)) throw new Error("The GLR Announcer role should be a role ID (numbers only), or empty. Nothing was saved.");
               if (hook && !HOOK_RE.test(hook)) throw new Error("That isn't a Discord webhook link. In Discord: channel settings › Integrations › Webhooks › Copy Webhook URL. Nothing was saved.");
