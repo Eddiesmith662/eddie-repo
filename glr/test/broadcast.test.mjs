@@ -289,8 +289,11 @@ test("Set-up has Send a test post: one marked message to the crew channel, and a
   const posts = s.sent.filter(p => p.url.startsWith(HOOK));
   assert.equal(posts.length, 1);
   const body = JSON.parse(posts[0].body);
-  assert.equal(body.embeds[0].title, "Test post from GLR HUB");
-  assert.match(body.embeds[0].description, /open-seat posts for the broadcast crew will appear in this channel\.\n\n\[Open the Broadcast page\]\(https:\/\/glrhub\.app\/broadcast\)/);
+  // it's laid out like a real open-seat post, for the first broadcast series and its next race, with a made-up announcer
+  assert.equal(body.embeds[0].title, "TEST · Open seat: Announcer 1 · Test Cup");
+  assert.match(body.embeds[0].description, /^\*\*This is a test\. No seat is actually open\.\*\*\n\n\*\*Test Cup · First Oval\*\*\n<t:\d+:F> \(<t:\d+:R>\) · 1\.5 hr show\nSample Announcer can't make it\.\n\n\[Open GLR HUB to take it\]\(https:\/\/glrhub\.app\/broadcast\)$/);
+  assert.equal(body.embeds[0].footer.text, "GLR HUB · this is only a test");
+  assert.equal(body.embeds[0].url, "https://glrhub.app/broadcast");
   assert.deepEqual(body.allowed_mentions, { parse: [] });                         // it pings nobody
   assert.doesNotMatch(posts[0].body, /\$|rate|pay/i);
   // nothing on the site changed
@@ -300,6 +303,11 @@ test("Set-up has Send a test post: one marked message to the crew channel, and a
   globalThis.fetch = async (u, init) => String(u).startsWith(HOOK) ? new Response("{}", { status: 404 }) : real(u, init);
   assert.match(await act(s, OWNER, { action: "hook_test" }), /Discord doesn't know that webhook any more \(was it deleted\?\)\. Paste a new link in Set-up\./);
   globalThis.fetch = real;
+  // with no race coming up it still posts, with a sample track
+  s.DB.raw.prepare("DELETE FROM schedule WHERE starts_at > ?").run(new Date().toISOString());
+  s.sent.length = 0;
+  await act(s, OWNER, { action: "hook_test" });
+  assert.match(JSON.parse(s.sent.filter(p => p.url.startsWith(HOOK))[0].body).embeds[0].description, /\*\*Test Cup · Sample Speedway\*\*\n<t:\d+:F>/);
   // only the site owner, and only with a webhook saved
   assert.match(await act(s, PAT, { action: "hook_test" }), /Only the site owner can do that\./);
   await act(s, OWNER, { action: "setup", announcer_role: AN, bc_hook: "", hook_off: "on" });

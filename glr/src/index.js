@@ -2085,7 +2085,7 @@ function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [],
     <p class="tag" style="white-space:normal">${setup.hook ? "A webhook is saved." : "No webhook yet, so nothing is posted."} When a seat opens for one night, the site posts it in that channel with a link back here. In Discord: the channel's settings › Integrations › Webhooks › New Webhook › Copy Webhook URL.</p>
     ${setup.hook ? `<label class="chk"><input type="checkbox" name="hook_off"> Stop posting (remove the saved webhook)</label>` : ""}
     <p><button class="btn">Save set-up</button></p></form>
-    ${setup.hook ? `<form method="post" action="#setup" style="margin:10px 0">${hid("hook_test")}<button class="btn ghost">Send a test post</button> <span class="tag">Posts one message marked as a test in the crew channel, to check the webhook. Nothing on the site changes.</span></form>` : ""}
+    ${setup.hook ? `<form method="post" action="#setup" style="margin:10px 0">${hid("hook_test")}<button class="btn ghost">Send a test post</button> <span class="tag">Posts one made-up open-seat message in the crew channel, laid out like a real one and marked as a test. Nothing on the site changes.</span></form>` : ""}
     <p class="tag" style="white-space:normal">Which series are broadcast, and each one's usual show length, are on that series' Edit series page.</p>`;
   return page("Broadcast", body, { user });
 }
@@ -2957,13 +2957,18 @@ const site = {
                 if (r.opened) told = await tell(r.show, r.seat, r.outName); }
               msg = did.length ? `Saved: ${did.join("; ")}.${told}` : "Saved: nothing changed."; }
             else if (a === "hook_test") {
-              // one clearly marked post, sent straight away (not queued), so the answer here says whether Discord took it
+              // One post, sent straight away (not queued), so the answer here says whether Discord took it. It's laid out
+              // exactly like a real open-seat post, so the crew see what one looks like (Eddie, Dec 22, 2026): the first
+              // broadcast series, its next race if it has one, and a made-up announcer. It's marked as a test top and bottom.
               const hook = await getSetting(db, "bc_hook");
               if (!hook) throw new Error("Save a crew channel webhook first.");
+              const b = await board(db), first = b.shows.find(x => !x.off) || null, sr = first ? first.sr : (b.series[0] || {}).sr || { short_name: "Sample Series", show_len: 1.5 };
+              const mock = first || { sr, track: "Sample Speedway", starts_at: new Date(Math.ceil((Date.now() + 3 * 864e5) / 3600e3) * 3600e3).toISOString(), length: LENGTHS.includes(Number(sr.show_len)) ? Number(sr.show_len) : 1.5 };
+              const post = openSeatPost(mock, "Announcer 1", "Sample Announcer", url.origin), e = post.embeds[0];
+              e.title = `TEST · ${e.title}`; e.description = `**This is a test. No seat is actually open.**\n\n${e.description}`; e.footer = { text: "GLR HUB · this is only a test" };
               let res = null;
               try { res = await fetch(`${hook}?wait=true`, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(8000),
-                body: JSON.stringify({ username: "GLR HUB", allowed_mentions: { parse: [] }, embeds: [{ title: "Test post from GLR HUB", url: `${url.origin}${BASE}/broadcast`, color: 0xFF0D40,
-                  description: `If you can see this, open-seat posts for the broadcast crew will appear in this channel.\n\n[Open the Broadcast page](${url.origin}${BASE}/broadcast)`, footer: { text: "GLR HUB · this is only a test" } }] }) }); } catch { res = null; }
+                body: JSON.stringify({ username: "GLR HUB", allowed_mentions: { parse: [] }, ...post }) }); } catch { res = null; }
               await logChange(db, { by, kind: "broadcast", summary: res && res.ok ? "Broadcast crew channel: test post sent" : `Broadcast crew channel: test post failed (${res ? res.status : "no answer"})` });
               msg = res && res.ok ? "Sent: a test post is in the crew channel. Check Discord." : !res ? "Discord didn't answer. Try again in a minute."
                 : [401, 403, 404].includes(res.status) ? "Discord doesn't know that webhook any more (was it deleted?). Paste a new link in Set-up." : `Discord answered ${res.status}, so the test didn't go through.`; }
