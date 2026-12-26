@@ -221,6 +221,13 @@ export function openSeatPost(sh, seat, outName, origin) {
     footer: { text: "GLR HUB · first come, first served" } }] };
 }
 
+// "availability is being asked for", for the broadcast crew's channel (broadcast.js)
+export function availPost(name, origin) {
+  return { embeds: [{ title: `Availability for ${name} is open`, url: `${origin}/broadcast`, color: COLOR,
+    description: `Say which nights you can work for **${md(name)}**: Yes, Flex or No for each night of the week.\nYou can't take a season seat or cover a night until you have.\n\n[Open GLR HUB to fill it in](${origin}/broadcast)`,
+    footer: { text: "GLR HUB · broadcast crew" } }] };
+}
+
 // send what's due, oldest first, one at a time (Discord allows a few posts a second per webhook)
 export async function processQueue(db, limit = 15, env = null) {
   await ensureSchema(db);

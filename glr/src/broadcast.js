@@ -21,7 +21,7 @@
  *              hands, so a race already run keeps the crew that worked it.
  *   bc_shows   one row per schedule line that isn't the usual: its own length, or not broadcast that night.
  */
-import { ensureSchema, getSetting, listSchedule, seasonsOf } from "./db.js";
+import { ensureSchema, getSetting, setSetting, listSchedule, seasonsOf } from "./db.js";
 
 export const SEATS = [{ key: "producer", label: "Producer", role: "producer" }, { key: "ann1", label: "Announcer 1", role: "announcer" }, { key: "ann2", label: "Announcer 2", role: "announcer" }];
 export const LENGTHS = [1, 1.5, 2, 2.5];
@@ -107,6 +107,7 @@ async function keepPast(db, sr, seasonId, seat, old, by) {
 export async function takeSeat(db, user, { seriesId, seasonId, seat }) {
   const { s, sr, se } = await checkSeat(db, seriesId, seasonId, seat), can = await crewRoles(db, user);
   if (!await seatsOpen(db)) say("Season seats aren't open yet. The site owner opens them.");
+  await needAnswer(db, user);
   if (!can[s.role]) say(`The ${s.label} seat needs the ${s.role === "producer" ? "GLR Producer" : "GLR Announcer"} role in Discord. If you just got it, sign out and in again.`);
   const has = await seatRow(db, sr.id, se.id, s.key);
   if (has) say(has.discord_id === String(user.id) ? "That's already your seat." : `${has.name} already has that seat.`);
@@ -167,6 +168,7 @@ export async function coverNight(db, user, { showId, seat }) {
   const s = seatOf(seat) || say("No such seat."), sh = await showOf(db, showId), c = sh.crew[s.key], can = await crewRoles(db, user);
   if (!c || !c.open) say(c && c.id ? `${c.name} has that seat that night.` : "That seat isn't open for one night. Take the season seat instead.");
   if (!can[s.role]) say(`The ${s.label} seat needs the ${s.role === "producer" ? "GLR Producer" : "GLR Announcer"} role in Discord. If you just got it, sign out and in again.`);
+  await needAnswer(db, user);
   if (s.role === "announcer") { const o = sh.crew[s.key === "ann1" ? "ann2" : "ann1"]; if (o && o.id === String(user.id)) say("You're already announcing that show."); }
   const r = await db.prepare(`UPDATE bc_nights SET discord_id = ?, name = ?, at = ?, by = ? WHERE schedule_id = ? AND seat = ? AND discord_id IS NULL`)
     .bind(String(user.id), user.name, nowIso(), `discord:${user.id}:${user.name}`, sh.id, s.key).run();
@@ -201,4 +203,60 @@ export async function setSeriesBroadcast(db, id, { broadcast, length }) {
   const len = LENGTHS.includes(Number(length)) ? Number(length) : USUAL_LENGTH;
   await db.prepare(`UPDATE series SET broadcast = ?, show_len = ? WHERE id = ?`).bind(broadcast ? 1 : 0, len, id).run();
   return { broadcast: !!broadcast, length: len };
+}
+
+/*
+ * Availability (Dec 26, 2026). It replaces the Availability tab of the producer's broadcast workbook: before a season,
+ * each broadcaster says for every night of the week whether they can work it: Yes, Flex (can't commit, but could jump
+ * in with notice) or No, with a note.
+ *
+ * Eddie's decisions (Dec 26, 2026):
+ * - It's asked again each season: "Ask for availability" names the season and clears everyone's answers.
+ * - Until a broadcaster has answered the current ask they can't take a season seat or cover a night. Once they have,
+ *   they can take anything, whatever they answered: the answers are for people to read, the site doesn't enforce them.
+ * - Every broadcaster sees everyone's answers. Admins can ask, and can fill in or change anyone's.
+ * - Before the first ask nothing is held back.
+ *
+ * How it's kept: the setting bc_ask ({ name, at }) is the current ask; bc_avail has one row per person who has
+ * answered it.
+ */
+export const AVAIL_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+export const AVAIL_ANSWERS = [{ key: "yes", label: "Yes" }, { key: "flex", label: "Flex" }, { key: "no", label: "No" }];
+
+// -> { ask: { name, at } | null, rows: [{ id, name, days: { Monday: "yes" | "flex" | "no", … }, note, at }] }
+export async function availability(db) {
+  await ensureSchema(db);
+  let ask = null; try { ask = JSON.parse(await getSetting(db, "bc_ask") || "null"); } catch {}
+  if (!ask || !ask.name) return { ask: null, rows: [] };
+  const rows = (await db.prepare(`SELECT * FROM bc_avail ORDER BY name COLLATE NOCASE`).all()).results.map(r => {
+    let days = {}; try { days = JSON.parse(r.days) || {}; } catch {}
+    return { id: r.discord_id, name: r.name, days, note: r.note || "", at: r.at };
+  });
+  return { ask, rows };
+}
+// true when this person still has to answer before taking a seat
+export async function mustAnswer(db, userId) {
+  const a = await availability(db);
+  return !!a.ask && !a.rows.some(r => r.id === String(userId));
+}
+const needAnswer = async (db, user) => { if (await mustAnswer(db, user.id)) say("Set your availability first: it's at the top of the Broadcast page."); };
+
+// an Admin asks everyone again for a new season: the old answers go
+export async function askAvailability(db, name) {
+  const n = String(name || "").trim().replace(/\s+/g, " ").slice(0, 40) || say("Give it a name first, such as Spring 2027.");
+  await ensureSchema(db);
+  await db.prepare(`DELETE FROM bc_avail`).run();
+  await setSetting(db, "bc_ask", JSON.stringify({ name: n, at: nowIso() }));
+  return { name: n };
+}
+// someone's answers, by themselves or by an Admin. days: { Monday: "yes" | "flex" | "no", … }, all seven
+export async function saveAvailability(db, who, days, note, by) {
+  const a = await availability(db);
+  if (!a.ask) say("Availability hasn't been asked for yet.");
+  const clean = {};
+  for (const d of AVAIL_DAYS) { const v = String((days || {})[d] || ""); if (!AVAIL_ANSWERS.some(x => x.key === v)) say(`Pick Yes, Flex or No for every night. ${d} is missing.`); clean[d] = v; }
+  const n = String(note || "").trim().replace(/\s+/g, " ").slice(0, 200);
+  await db.prepare(`INSERT INTO bc_avail (discord_id, name, days, note, at, by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+      ON CONFLICT(discord_id) DO UPDATE SET name = ?2, days = ?3, note = ?4, at = ?5, by = ?6`).bind(String(who.id), who.name, JSON.stringify(clean), n, nowIso(), by).run();
+  return { ask: a.ask, days: clean, note: n };
 }

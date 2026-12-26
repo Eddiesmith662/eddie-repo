@@ -107,6 +107,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS bc_nights (schedule_id INTEGER NOT NULL, seat TEXT NOT NULL, discord_id TEXT, name TEXT NOT NULL DEFAULT '', out_id TEXT, out_name TEXT NOT NULL DEFAULT '',
      at TEXT, by TEXT, PRIMARY KEY (schedule_id, seat))`,
   `CREATE TABLE IF NOT EXISTS bc_shows (schedule_id INTEGER PRIMARY KEY, length REAL, off INTEGER NOT NULL DEFAULT 0)`,
+  // the broadcast crew's availability for the season being asked about (broadcast.js): one row per person who has answered
+  `CREATE TABLE IF NOT EXISTS bc_avail (discord_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', days TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT '', at TEXT, by TEXT)`,
   // broadcast crew pay (pay.js): the site owner's eyes only
   `CREATE TABLE IF NOT EXISTS pay_rates (id INTEGER PRIMARY KEY AUTOINCREMENT, discord_id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', start_date TEXT NOT NULL, producer REAL NOT NULL DEFAULT 0,
      announcer REAL NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', at TEXT)`,

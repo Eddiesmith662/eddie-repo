@@ -314,3 +314,102 @@ test("Set-up has Send a test post: one marked message to the crew channel, and a
   assert.doesNotMatch((await s.page("/broadcast")).html, /value="hook_test"/);
   assert.match(await act(s, OWNER, { action: "hook_test" }), /Save a crew channel webhook first\./);
 });
+
+/* ---------- availability (Dec 26, 2026): asked each season, answered before taking a seat, seen by the whole crew ---------- */
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const answers = (list, note = "") => ({ action: "avail_save", note, ...Object.fromEntries(DAYS.map((d, i) => [`d_${d}`, list[i]])) });
+const ALL_YES = ["yes", "yes", "yes", "yes", "yes", "yes", "yes"];
+
+test("availability: until it's asked for, nothing is held back and nobody sees a box", async () => {
+  const s = await setup();
+  await as(s, PAT);
+  const page = plain((await s.page("/broadcast")).html);
+  assert.doesNotMatch(page, /Your availability|Set your availability first|Ask for availability/);
+  assert.match(await act(s, PAT, { action: "take", ...SEAT("producer") }), /Yours: Producer/);
+  assert.match(await act(s, PAT, answers(ALL_YES)), /Availability hasn't been asked for yet\./);
+  await as(s, ADMIN);
+  assert.match(plain((await s.page("/broadcast")).html), /Ask for availability/);
+});
+
+test("availability: an Admin asks, it's posted in the crew channel, and a seat waits until the broadcaster answers", async () => {
+  const s = await setup();
+  assert.match(await act(s, PAT, { action: "avail_ask", name: "Spring 2027" }), /Only Admins can do that\./);
+  assert.match(await act(s, ADMIN, { action: "avail_ask", name: "" }), /Give it a name first/);
+  s.sent.length = 0;
+  assert.match(await act(s, ADMIN, { action: "avail_ask", name: "Spring 2027" }), /Done: availability for Spring 2027 is open\. Nobody can take a seat until they've answered\. It's posted in the crew channel\./);
+  const posts = s.sent.filter(p => p.url.startsWith(HOOK));
+  assert.equal(posts.length, 1);
+  assert.match(JSON.stringify(posts[0].body), /Availability for Spring 2027 is open/);
+  assert.match(JSON.stringify(posts[0].body), /\/broadcast/);
+
+  await as(s, PAT);
+  let page = plain((await s.page("/broadcast")).html);
+  assert.match(page, /Your availability · Spring 2027 not answered yet/);
+  assert.match(page, /Set your availability first/);
+  assert.doesNotMatch(page, /Take this seat/);
+  assert.match(await act(s, PAT, { action: "take", ...SEAT("producer") }), /Set your availability first: it's at the top of the Broadcast page\./);
+  assert.deepEqual(seats(s), []);
+
+  // all seven nights are needed
+  assert.match(await act(s, PAT, answers(["yes", "no", "flex", "yes", "", "no", "no"])), /Pick Yes, Flex or No for every night\. Friday is missing\./);
+  assert.match(await act(s, PAT, answers(["yes", "no", "flex", "yes", "no", "no", "no"], "A phone call away")), /Saved: your availability for Spring 2027\. You can change it any time\./);
+  page = plain((await s.page("/broadcast")).html);
+  assert.match(page, /Take this seat/);
+  assert.doesNotMatch(page, /Set your availability first/);
+  // once answered, anything can be taken, whatever the answer was
+  assert.match(await act(s, PAT, { action: "take", ...SEAT("producer") }), /Yours: Producer/);
+  // a driver without a crew role can't answer
+  assert.match(await act(s, ADMIN, answers(ALL_YES)), /Availability is for people with the GLR Producer or GLR Announcer role/);
+});
+
+test("availability: covering a night waits for an answer too", async () => {
+  const s = await setup();
+  await act(s, ANN, { action: "take", ...SEAT("ann1") });
+  await act(s, ANN, { action: "miss", show: String(showId(s, "First Oval")), seat: "ann1" });
+  await act(s, ADMIN, { action: "avail_ask", name: "Spring 2027" });
+  assert.match(plain((await (await as(s, AL)).page("/broadcast")).html), /Set your availability first/);
+  assert.match(await act(s, AL, { action: "cover", show: String(showId(s, "First Oval")), seat: "ann1" }), /Set your availability first/);
+  await act(s, AL, answers(ALL_YES));
+  assert.match(await act(s, AL, { action: "cover", show: String(showId(s, "First Oval")), seat: "ann1" }), /Yours: you're covering Announcer 1/);
+});
+
+test("availability: the whole crew sees the grid, with Booked nights, notes and who hasn't answered; Admins change anyone's", async () => {
+  const s = await setup();
+  await s.signIn(OWNER);
+  await s.post("/test-cup/edit", { short_name: "Test Cup", slug: "test-cup", teams_form: "1", broadcast: "on", show_len: "1.5", race_day: "Tuesday" });
+  await act(s, ADMIN, { action: "avail_ask", name: "Spring 2027" });
+  await act(s, PAT, answers(["yes", "no", "flex", "yes", "no", "no", "no"], "A phone call away"));
+  await act(s, PAT, { action: "take", ...SEAT("producer") });
+  await as(s, ANN);
+  const html = (await s.page("/broadcast")).html, page = plain(html);
+  assert.match(page, /Availability · Spring 2027/);
+  assert.match(page, /Pat Producer Producer Yes Booked Flex Yes No No No A phone call away/);   // Tuesday: Test Cup races that night
+  assert.match(html, /title="Test Cup · answered No"/);
+  assert.match(page, /Bo Both Announcer \+ Producer/);
+  assert.match(page, /Not answered yet \(3\): Al Announcer, Ann Announcer, Bo Both/);
+  assert.doesNotMatch(page, /Ask for availability/);
+  assert.doesNotMatch(html, /avail_set/);
+  // an Admin fills in Bo's
+  assert.match(await act(s, ANN, { ...answers(ALL_YES), action: "avail_set", who: BO.id }), /Only Admins can do that\./);
+  assert.match(await act(s, ADMIN, { ...answers(["flex", "flex", "flex", "flex", "flex", "flex", "flex"], "By phone"), action: "avail_set", who: BO.id }), /Saved: Bo Both's availability for Spring 2027\./);
+  assert.match(plain((await (await as(s, BO)).page("/broadcast")).html), /Bo Both Announcer \+ Producer Flex Flex Flex Flex Flex Flex Flex By phone/);
+  assert.match(await act(s, BO, { action: "take", ...SEAT("ann1") }), /Yours: Announcer 1/);
+});
+
+test("availability: asking again for a new season clears the answers; seats already taken stay", async () => {
+  const s = await setup({ hook: false });
+  await act(s, ADMIN, { action: "avail_ask", name: "Spring 2027" });
+  await act(s, PAT, answers(ALL_YES));
+  await act(s, PAT, { action: "take", ...SEAT("producer") });
+  const again = await act(s, ADMIN, { action: "avail_ask", name: "Fall 2027" });
+  assert.match(again, /Done: availability for Fall 2027 is open\. Nobody can take a seat until they've answered\./);
+  assert.doesNotMatch(again, /answered\. It's posted/);                                // no webhook saved
+  assert.equal(s.sent.filter(p => /discord\.com\/api\/webhooks/.test(p.url)).length, 0);
+  assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM bc_avail").get().n, 0);
+  assert.deepEqual(seats(s), ["500 producer: Pat Producer"]);
+  const page = plain((await (await as(s, PAT)).page("/broadcast")).html);
+  assert.match(page, /Your availability · Fall 2027 not answered yet/);
+  assert.match(page, /Give it up/);                                                   // still Pat's seat
+  await as(s, OWNER);
+  assert.match(plain((await s.page("/history")).html), /Broadcast availability asked for Fall 2027: earlier answers cleared/);
+});

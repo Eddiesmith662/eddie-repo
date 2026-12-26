@@ -58,8 +58,8 @@ import { listEvents, listSeries, getSeries, updateSeries, getEvent, getDriver, i
   saveRaceCalls, raceCalls } from "./db.js";
 import { KINDS, AMOUNT, CHANGES_ORDER, decisionText } from "./stewards.js";
 import { PAY_START, etDate, isMonth, monthName, nextMonth, currentMonth, monthPay, yearPay, yearCsv, listRates, addRate, removeRate, addAdjustment as addPayAdjustment, addPayment, removeEntry, closeMonth, reopenMonth, setBudget } from "./pay.js";
-import { SEATS, LENGTHS, board, crewRoles, seatsOpen, takeSeat, giveUpSeat, setSeat, missNight, backNight, coverNight, setNight, setShow, setSeriesBroadcast } from "./broadcast.js";
-import { openSeatPost, resultsPost, standingsPost, teamStandingsPost, penaltyPost, fixPost, decisionPost, penaltyReportPost, enqueue, processQueue, queueFor, retryQueued, discardQueued, isRecent } from "./discord.js";
+import { SEATS, LENGTHS, board, crewRoles, seatsOpen, takeSeat, giveUpSeat, setSeat, missNight, backNight, coverNight, setNight, setShow, setSeriesBroadcast, AVAIL_DAYS, AVAIL_ANSWERS, availability, askAvailability, saveAvailability } from "./broadcast.js";
+import { openSeatPost, availPost, resultsPost, standingsPost, teamStandingsPost, penaltyPost, fixPost, decisionPost, penaltyReportPost, enqueue, processQueue, queueFor, retryQueued, discardQueued, isRecent } from "./discord.js";
 import { computeStandings, cleanRules, DEFAULT_RULES, GLR_PLAYOFFS, CHASE_PLAYOFFS, GLR_TABLE, POINT_PRESETS } from "./standings.js";
 import { pointsHealth } from "./pointscheck.js";
 import { computeStats, leaders, COLUMNS } from "./stats.js";
@@ -2048,11 +2048,26 @@ const BC_CSS = `<style>.bcs{display:grid;grid-template-columns:repeat(auto-fill,
 .bopen{color:#b80;font-weight:600}.bsub{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:0 6px;margin-left:4px}
 .blines{display:grid;gap:6px;margin:8px 0}.bline{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 12px}
 .bline .bw{flex:1;min-width:220px}.bline.need{border-color:#b80}tr.boff td{opacity:.5}tr.bed td{background:var(--card);white-space:normal}tr.bed form{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
-tr.bed label{font-size:12px;color:var(--dim)}tr.bed select{display:block;margin-top:2px}</style>`;
+tr.bed label{font-size:12px;color:var(--dim)}tr.bed select{display:block;margin-top:2px}
+.avbox{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 14px;margin:10px 0}.avbox.need{border-color:#b80}.avbox summary{cursor:pointer;font-weight:600}
+.avd{display:grid;gap:4px;margin:8px 0;max-width:340px}.avr{display:flex;align-items:center;gap:6px}.avn{width:92px;font-size:13px;color:var(--text)}
+.avb{margin:0;cursor:pointer}.avb input{position:absolute;opacity:0;width:1px;height:1px}.avb span{display:inline-block;min-width:44px;text-align:center;font:600 12px/1 inherit;font-family:inherit;border:1px solid var(--line);border-radius:6px;padding:7px 10px;color:var(--dim)}
+.avb input:focus-visible+span{outline:2px solid var(--accent);outline-offset:1px}.avb:hover span{color:var(--text)}
+.av-yes input:checked+span,.av.av-yes{background:rgba(40,160,80,.2);border-color:#2a8;color:var(--text)}.av-flex input:checked+span,.av.av-flex{background:rgba(200,140,0,.22);border-color:#b80;color:var(--text)}
+.av-no input:checked+span,.av.av-no{background:rgba(210,60,60,.2);border-color:#c44;color:var(--text)}.av.av-booked{background:rgba(70,120,220,.2);border-color:#58c;color:var(--text)}
+.av{display:inline-block;min-width:52px;text-align:center;font-size:12px;font-weight:600;border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+table.avt td.avc,table.avt th.avc{text-align:center;padding-left:4px;padding-right:4px}table.avt td.avnote{white-space:normal;min-width:140px;font-size:12px}</style>`;
 const bcShow = sh => `<b>${esc(sh.sr.short_name)}</b> · ${esc(sh.track)}${sh.layout ? ` (${esc(sh.layout)})` : ""}`;
 const bcWho = c => !c ? `<span class="tag">—</span>` : c.open ? `<span class="bopen">Open</span>${c.outName ? ` <span class="tag">${esc(c.outName)} is out</span>` : ""}` : `${esc(c.name)}${c.sub ? `<span class="bsub">sub</span>` : ""}`;
 
-function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [], setup = null, peopleNote = "" } = {}) {
+// Availability (broadcast.js): the Yes / Flex / No buttons for the seven nights, for a broadcaster's own answers and
+// for an Admin changing someone's. cur: { days, note } or null.
+const availFields = (cur, idp) => `<div class="avd">` + AVAIL_DAYS.map(d => `<div class="avr"><span class="avn">${d}</span>` + AVAIL_ANSWERS.map(x =>
+    `<label class="avb av-${x.key}"><input type="radio" name="d_${d}" value="${x.key}"${cur && cur.days[d] === x.key ? " checked" : ""} required><span>${x.label}</span></label>`).join("") + `</div>`).join("") + `</div>
+  <label for="${idp}n">Notes (optional)</label><input type="text" id="${idp}n" name="note" maxlength="200" value="${esc(cur ? cur.note : "")}" placeholder="e.g. can fill in with a day's notice">`;
+const AVAIL_LABEL = { yes: "Yes", flex: "Flex", no: "No" };
+
+function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [], setup = null, peopleNote = "", avail = { ask: null, rows: [] } } = {}) {
   const me = String(user.id), boss = !!user.overlord, hid = (a, o = {}) => `<input type="hidden" name="action" value="${a}">${Object.entries(o).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("")}`;
   const roleName = r => r === "producer" ? "GLR Producer" : "GLR Announcer", pick = (role, cur = "") => people.filter(p => p[role] || p.id === cur).map(p => `<option value="${esc(p.id)}"${p.id === cur ? " selected" : ""}>${esc(p.name)}</option>`).join("");
   let body = BC_CSS + `<h1>Broadcast</h1><p class="sub">Who produces and announces each broadcast race. Take a season seat and you're on every race of that season; if you have to miss a night, say so here and someone can cover it.</p>`;
@@ -2060,11 +2075,18 @@ function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [],
   if (!can.producer && !can.announcer) body += `<p class="hint">You can see the crew, but taking a seat needs the GLR Producer or GLR Announcer role in Discord.</p>`;
   const live = b.shows.filter(sh => !sh.off && !sh.past);
 
+  // 0. your availability for the season being asked about. Until it's answered, the Take and Cover buttons wait.
+  const myAv = avail.rows.find(r => r.id === me) || null, crew = !!(can.producer || can.announcer), gated = !!avail.ask && crew && !myAv;
+  const first = `<a class="bbtn" href="#avail">Set your availability first</a>`;
+  if (avail.ask && crew) body += `<details class="avbox${gated ? " need" : ""}" id="avail"${gated ? " open" : ""}><summary>Your availability · ${esc(avail.ask.name)}${myAv ? ` <span class="tag">answered ${day(myAv.at)} · change it any time</span>` : ` <span class="bopen">not answered yet</span>`}</summary>
+    <p class="tag" style="white-space:normal">${gated ? "<b>Answer this before you take a seat or cover a night.</b> " : ""}For each night of the week: <b>Yes</b> you can work it, <b>No</b> you can't, or <b>Flex</b> if you can't commit but could jump in with some notice. The whole crew sees the answers.</p>
+    <form method="post" action="#avail">${hid("avail_save")}${availFields(myAv, "my")}<p><button class="btn">Save my availability</button></p></form></details>`;
+
   // 1. nights that need someone
   const needs = live.flatMap(sh => SEATS.filter(s => sh.crew[s.key] && sh.crew[s.key].open).map(s => ({ sh, s, c: sh.crew[s.key] })));
   if (needs.length) body += `<h2 id="open">Needs a sub (${needs.length})</h2><div class="blines">` + needs.map(({ sh, s, c }) => `<div class="bline need"><div class="bw">${when(sh.starts_at)} · ${bcShow(sh)}<br><span class="tag"><b>${s.label}</b>${c.outName ? ` · ${esc(c.outName)} can't make it` : ""} · ${sh.length} hr show</span></div>
       ${c.outId === me ? `<form method="post">${hid("back", { show: sh.id, seat: s.key })}<button class="bbtn">I can make it after all</button></form>`
-        : can[s.role] ? `<form method="post">${hid("cover", { show: sh.id, seat: s.key })}<button class="bbtn go">I'll cover it</button></form>` : `<span class="tag">needs ${roleName(s.role)}</span>`}</div>`).join("") + `</div>`;
+        : can[s.role] ? (gated ? first : `<form method="post">${hid("cover", { show: sh.id, seat: s.key })}<button class="bbtn go">I'll cover it</button></form>`) : `<span class="tag">needs ${roleName(s.role)}</span>`}</div>`).join("") + `</div>`;
 
   // 2. your own shows
   const mine = live.flatMap(sh => SEATS.filter(s => sh.crew[s.key] && sh.crew[s.key].id === me).map(s => ({ sh, s })));
@@ -2081,10 +2103,37 @@ function broadcastPage(user, b, msg = "", { can = {}, open = false, people = [],
       (seasons.length ? seasons.map(se => `<div class="ssn">${esc(se.name)}${se.upcoming ? " (upcoming)" : ""}</div>` + SEATS.map(s => { const c = se.seats[s.key], ids = { series: sr.id, season: se.id, seat: s.key };
         return `<div class="seat"><span class="sl">${s.label}</span><span class="sn">${c ? esc(c.name) : `<span class="bopen">Open</span>`}</span>` +
           (c && c.id === me ? `<form method="post" onsubmit="return confirm('Give up this seat for the rest of the season?')">${hid("giveup", ids)}<button class="bbtn">Give it up</button></form>` : "") +
-          (!c && open && can[s.role] ? `<form method="post">${hid("take", ids)}<button class="bbtn go">Take this seat</button></form>` : "") +
+          (!c && open && can[s.role] ? (gated ? first : `<form method="post">${hid("take", ids)}<button class="bbtn go">Take this seat</button></form>`) : "") +
           (boss ? `<form method="post">${hid("set", ids)}<select name="who" aria-label="${s.label} for ${esc(sr.short_name)}, ${esc(se.name)}"><option value="">Empty</option>${pick(s.role, c ? c.id : "")}</select><button class="bbtn">Set</button></form>` : "") + `</div>`; }).join("")).join("")
         : `<p class="tag">No season yet.</p>`) + `</div>`).join("") + `</div>`
     : `<p class="hint">No series is marked as broadcast yet.${user.admin ? " Tick <b>This series is broadcast</b> on each series' Edit series page." : ""}</p>`;
+
+  // 3b. availability: everyone's answers for the current ask
+  if (avail.ask || user.admin) {
+    body += `<h2 id="crew">Availability${avail.ask ? ` · ${esc(avail.ask.name)}` : ""}</h2>`;
+    if (avail.ask) {
+      // a night shows Booked when the person has a season seat on a series that races that night
+      const booked = new Map();
+      for (const { sr, seasons } of b.series) if (RACE_DAYS.includes(sr.race_day)) for (const se of seasons) for (const s of SEATS) { const c = se.seats[s.key]; if (!c) continue;
+        const k = `${c.id} ${sr.race_day}`; if (!booked.has(k)) booked.set(k, new Set()); booked.get(k).add(sr.short_name); }
+      const byId = new Map(avail.rows.map(r => [r.id, r])), known = new Map(people.map(p => [p.id, p]));
+      const rows = [...avail.rows.map(r => ({ id: r.id, name: r.name, r })), ...people.filter(p => !byId.has(p.id)).map(p => ({ id: p.id, name: p.name, r: null }))];
+      const roleOf = id => { const p = known.get(id); return !p ? "" : p.producer && p.announcer ? "Announcer + Producer" : p.producer ? "Producer" : "Announcer"; };
+      const waiting = rows.filter(x => !x.r);
+      body += `<p class="tag" style="white-space:normal">What each broadcaster said for ${esc(avail.ask.name)}. <b>Flex</b>: can't commit to that night, but could jump in with some notice. <b>Booked</b>: has a season seat on a series that races that night.</p>`
+        + (rows.length ? `<div class="wrap"><table class="avt"><tr><th>Name</th><th>Role</th>${AVAIL_DAYS.map(d => `<th class="avc">${d.slice(0, 3)}</th>`).join("")}<th>Notes</th>${user.admin ? "<th></th>" : ""}</tr>` + rows.map(x => `<tr><td><b>${esc(x.name)}</b></td><td class="tag">${roleOf(x.id)}</td>` +
+            AVAIL_DAYS.map(d => { const bk = booked.get(`${x.id} ${d}`);
+              return bk ? `<td class="avc"><span class="av av-booked" title="${esc([...bk].join(", "))}${x.r ? ` · answered ${AVAIL_LABEL[x.r.days[d]] || "nothing"}` : ""}">Booked</span></td>`
+                : x.r ? `<td class="avc"><span class="av av-${esc(x.r.days[d] || "")}">${AVAIL_LABEL[x.r.days[d]] || "—"}</span></td>` : `<td class="avc"><span class="tag">—</span></td>`; }).join("") +
+            `<td class="avnote">${x.r ? esc(x.r.note) : `<span class="tag">Not answered yet</span>`}</td>${user.admin ? `<td><button class="link" type="button" onclick="const t=this.closest('tr').nextElementSibling;t.hidden=!t.hidden">Edit</button></td>` : ""}</tr>` +
+            (user.admin ? `<tr class="bed" hidden><td colspan="${AVAIL_DAYS.length + 4}"><form method="post" action="#crew" style="display:block">${hid("avail_set", { who: x.id })}<p class="tag" style="margin:0 0 6px">${esc(x.name)}'s availability for ${esc(avail.ask.name)}</p>${availFields(x.r, `e${esc(x.id)}`)}<p><button class="btn">Save</button></p></form></td></tr>` : "")).join("") + `</table></div>`
+          : `<p class="hint">Nobody has answered yet.</p>`)
+        + (waiting.length ? `<p class="tag" style="white-space:normal"><b>Not answered yet (${waiting.length}):</b> ${waiting.map(x => esc(x.name)).join(", ")}</p>` : rows.length ? `<p class="tag">Everyone has answered.</p>` : "");
+    }
+    if (user.admin) body += `<form method="post" action="#crew" style="margin:10px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"${avail.ask ? ` onsubmit="return confirm('Ask everyone again? This clears all the answers you have now.')"` : ""}>${hid("avail_ask")}
+      <input type="text" name="name" maxlength="40" placeholder="e.g. Spring 2027" aria-label="Name of the season to ask about" style="max-width:200px" required><button class="btn${avail.ask ? " ghost" : ""}">Ask for availability</button>
+      <span class="tag" style="white-space:normal">${avail.ask ? "Starts a new ask: everyone's answers are cleared, and nobody can take a seat until they've answered again." : "Not asked yet, so nothing is held back. Once you ask, a broadcaster has to answer before taking a seat."} It's posted in the crew channel if a webhook is saved.</span></form>`;
+  }
 
   // 4. the calendar
   body += `<h2 id="cal">Coming up</h2>`;
@@ -2957,6 +3006,23 @@ const site = {
             else if (a === "miss") { const r = await missNight(db, user, nightArgs); await log(r.show.sr.id, `${user.name} can't make ${at(r.show)} (${r.seat}): the seat is open for a sub`); msg = `Thanks for saying so. Your ${r.seat} seat for ${at(r.show)} is open for a sub.` + await tell(r.show, r.seat, r.outName); }
             else if (a === "back") { const r = await backNight(db, user, nightArgs); await log(r.show.sr.id, `${user.name} can make ${at(r.show)} after all (${r.seat})`); msg = `You're back on ${at(r.show)} as ${r.seat}.`; }
             else if (a === "cover") { const r = await coverNight(db, user, nightArgs); await log(r.show.sr.id, `${user.name} is covering ${r.seat} for ${at(r.show)}${r.outName ? ` (${r.outName} is out)` : ""}`); msg = `Yours: you're covering ${r.seat} for ${at(r.show)}.`; }
+            else if (a === "avail_save" || a === "avail_set" || a === "avail_ask") {
+              // availability (Dec 26, 2026): a broadcaster's own answers; Admins ask for a new season and can change anyone's
+              const days = Object.fromEntries(AVAIL_DAYS.map(d => [d, String(f.get(`d_${d}`) || "")])), note = String(f.get("note") || "");
+              const said = r => AVAIL_DAYS.map(d => `${d.slice(0, 3)} ${AVAIL_ANSWERS.find(x => x.key === r.days[d]).label}`).join(", ");
+              if (a === "avail_save") { const can = await crewRoles(db, user);
+                if (!can.producer && !can.announcer) throw new Error("Availability is for people with the GLR Producer or GLR Announcer role in Discord.");
+                const r = await saveAvailability(db, { id: user.id, name: user.name }, days, note, by);
+                await logChange(db, { by, kind: "broadcast", summary: `${user.name} set their availability for ${r.ask.name}: ${said(r)}` }); msg = `Saved: your availability for ${r.ask.name}. You can change it any time.`; }
+              else if (!user.admin) msg = "Only Admins can do that.";
+              else if (a === "avail_set") { const id = String(f.get("who") || ""), who = (await crewPeople()).find(p => p.id === id) || (await availability(db)).rows.find(r => r.id === id);
+                if (!who) throw new Error("That person isn't in the crew list.");
+                const r = await saveAvailability(db, { id: who.id, name: who.name }, days, note, by);
+                await logChange(db, { by, kind: "broadcast", summary: `${who.name}'s availability for ${r.ask.name} set by ${user.name}: ${said(r)}` }); msg = `Saved: ${who.name}'s availability for ${r.ask.name}.`; }
+              else { const r = await askAvailability(db, f.get("name")); let told = "";
+                if (await getSetting(db, "bc_hook")) { await enqueue(db, 0, "broadcast", "availability", null, availPost(r.name, url.origin)); kick(); told = " It's posted in the crew channel."; }
+                await logChange(db, { by, kind: "broadcast", summary: `Broadcast availability asked for ${r.name}: earlier answers cleared` }); msg = `Done: availability for ${r.name} is open. Nobody can take a seat until they've answered.${told}`; }
+            }
             else if (!boss) msg = "Only the site owner can do that.";
             else if (a === "claim_open" || a === "claim_close") { await setSetting(db, "bc_claim", a === "claim_open" ? "1" : "0");
               await logChange(db, { by, kind: "broadcast", summary: a === "claim_open" ? "Broadcast season seats opened: the crew can take empty seats" : "Broadcast season seats closed" }); msg = a === "claim_open" ? "Opened: broadcasters can take empty season seats now." : "Closed: nobody can take a season seat until you open them again."; }
@@ -3002,8 +3068,8 @@ const site = {
             else msg = "Nothing to do.";
           } catch (e) { msg = e.message; }
         }
-        const bcPeople = boss ? await crewPeople() : [];
-        return broadcastPage(user, await board(db), msg, { can: await crewRoles(db, user), open: await seatsOpen(db), people: bcPeople, peopleNote,
+        const bcPeople = await crewPeople();
+        return broadcastPage(user, await board(db), msg, { can: await crewRoles(db, user), open: await seatsOpen(db), people: bcPeople, peopleNote, avail: await availability(db),
           setup: boss ? { announcer: await getSetting(db, "announcer_role") || "", producer: !!(await getSetting(db, "producer_role")), hook: !!(await getSetting(db, "bc_hook")) } : null });
       }
       // Pay (Dec 22, 2026): broadcast crew pay, the site owner only. Its History lines carry no series, so only the
