@@ -67,7 +67,10 @@ async function relevant(env, roles) {
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const sha256 = async s => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
-export const cookies = req => Object.fromEntries((req.headers.get("cookie") || "").split(/;\s*/).filter(Boolean).map(c => { const i = c.indexOf("="); return [c.slice(0, i), decodeURIComponent(c.slice(i + 1))]; }));
+// A cookie whose value isn't properly encoded (a stray "%") is passed through as it is. Before Dec 26, 2026 one such
+// cookie made every page answer "Something went wrong" for that browser until its saved site data was cleared.
+const dec = v => { try { return decodeURIComponent(v); } catch { return v; } };
+export const cookies = req => Object.fromEntries((req.headers.get("cookie") || "").split(/;\s*/).filter(Boolean).map(c => { const i = c.indexOf("="); return [c.slice(0, i), dec(c.slice(i + 1))]; }));
 const setCookie = (name, value, maxAge) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 const redirect = (to, headers = []) => { const h = new Headers({ location: to, "cache-control": "no-store" }); for (const c of headers) h.append("set-cookie", c); return new Response(null, { status: 302, headers: h }); };
 
@@ -141,7 +144,7 @@ export async function callback(request, env, url) {
   await env.DB.prepare(`DELETE FROM sessions WHERE expires < ?`).bind(now).run();
   await noteAccount(env.DB, user.id, mem.nick || name);
   // asked once, right after signing in: which driver are they? (not on the way to allowing race control or the overlay)
-  let to = decodeURIComponent(back || "/");
+  let to = dec(back || "/");
   if (!/^\/(rc|overlay)\/link/.test(to) && !await linkedDriver(env.DB, user.id)) to = "/me/driver?first=1&back=" + encodeURIComponent(to);
   return { response: redirect(to, [setCookie(COOKIE, token, DAYS * 86400), setCookie(STATE, "", 0)]) };
 }
